@@ -518,6 +518,7 @@ impl MainView {
             list = list.child(Input::new(&self.repository_filter));
             for (index, repository) in filtered_repositories.iter().take(80).enumerate() {
                 let id = repository.id.clone();
+                let repository_path = repository.path.clone();
                 let selected = self.selected_repo_id.as_deref() == Some(repository.id.as_str())
                     || (self.selected_repo_id.is_none() && index == 0);
                 let label = format!("{}   ·   {}", repository.name, repository.current_branch);
@@ -527,7 +528,7 @@ impl MainView {
                         .selected(selected)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected_repo_id = Some(id.clone());
-                            this.load_repository_changes(repository.path.clone(), cx);
+                            this.load_repository_changes(repository_path.clone(), cx);
                             cx.notify();
                         })),
                 );
