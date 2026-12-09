@@ -744,10 +744,11 @@ impl MainView {
                     .child(Button::new("repository-fetch").label("Fetch").on_click(cx.listener(move |this, _, _, cx| {
                         this.enqueue_repository_task(fetch_name.clone(), fetch_path.clone(), "fetch", cx);
                     })))
-                    .child(Button::new("repository-pull").label("Pull").on_click(cx.listener(move |this, _, _, cx| {
+                    .child(Button::new("repository-pull").label("Queue pull").on_click(cx.listener(move |this, _, _, cx| {
                         this.enqueue_repository_task(pull_name.clone(), pull_path.clone(), "pull", cx);
                     })));
             }
+            let workspace_panel = self.render_repository_workspace(disk_path.clone(), cx);
             div()
                 .v_flex()
                 .gap_3()
@@ -760,6 +761,7 @@ impl MainView {
                 .child(format!("Commits loaded   {}", repository.total_commits_loaded))
                 .child(format!("Remote   {}", if has_remote { "Configured" } else { "Local only" }))
                 .child(format!("Provider   {}", if repository.primary_provider.is_empty() { "Local" } else { repository.primary_provider.as_str() }))
+                .child(workspace_panel)
         } else {
             div()
                 .v_flex()
