@@ -339,6 +339,11 @@ impl MainView {
     }
 
     fn create_repository_commit(&mut self, repo_path: String, cx: &mut Context<Self>) {
+        if self.repo_changes_loading {
+            self.repo_operation_status = Some("Wait for the current repository operation to finish.".to_string());
+            cx.notify();
+            return;
+        }
         let message = self.commit_message.read(cx).value().trim().to_string();
         if message.is_empty() {
             self.repo_operation_status = Some("Enter a commit message first.".to_string());
@@ -378,6 +383,11 @@ impl MainView {
     }
 
     fn execute_repository_pull(&mut self, repo_path: String, cx: &mut Context<Self>) {
+        if self.repo_changes_loading {
+            self.repo_operation_status = Some("Wait for the current repository operation to finish.".to_string());
+            cx.notify();
+            return;
+        }
         let Some(preview) = self.pull_preview.clone() else {
             self.repo_operation_status = Some("Create a fresh pull preview before syncing.".to_string());
             cx.notify();
