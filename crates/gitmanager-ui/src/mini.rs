@@ -190,7 +190,7 @@ impl Render for MiniSurface {
                 );
             }
 
-            let undo_entry = snapshot.tasks.history.iter().rev().find(|entry| entry.status == "applied" && entry.reversible);
+            let undo_entry = snapshot.tasks.history.iter().find(|entry| entry.status == "applied" && entry.reversible);
             if let Some(entry) = undo_entry {
                 let task_id = entry.id;
                 content = content.child(
