@@ -847,6 +847,21 @@ impl ServiceState {
         self.status("status").suspended
     }
 }
+struct ActiveServiceRequest(Arc<AtomicUsize>);
+
+impl ActiveServiceRequest {
+    fn begin(counter: &Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(counter))
+    }
+}
+
+impl Drop for ActiveServiceRequest {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
 /// Owns the service-control listener and single-instance lock for the service lifetime.
 pub struct ServiceControlServer {
     state: Arc<ServiceState>,
@@ -1010,6 +1025,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 	let remote_check_running = Arc::new(AtomicBool::new(false));
 	let indexing = Arc::new(AtomicBool::new(false));
 	let shutdown_requested = Arc::new(AtomicBool::new(false));
+	let active_connections = Arc::new(AtomicUsize::new(0));
 	let active_requests = Arc::new(AtomicUsize::new(0));
 	let thread_state = Arc::clone(&state);
 	let thread_running = Arc::clone(&running);
@@ -1018,6 +1034,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 	let thread_remote_check_running = Arc::clone(&remote_check_running);
 	let thread_indexing = Arc::clone(&indexing);
 	let thread_shutdown_requested = Arc::clone(&shutdown_requested);
+	let thread_active_connections = Arc::clone(&active_connections);
 	let thread_active_requests = Arc::clone(&active_requests);
 	let token = endpoint.token.clone();
 
@@ -1041,7 +1058,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 					.await
 					{
 						Ok(Ok(stream)) => {
-							if !reserve_service_request_slot(&thread_active_requests) {
+							if !reserve_service_request_slot(&thread_active_connections) {
 								eprintln!(
 									"GitManager service IPC: rejected a request because all {} handler slots are occupied.",
 									MAX_CONCURRENT_SERVICE_REQUESTS
@@ -1058,6 +1075,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 							let request_indexing = Arc::clone(&thread_indexing);
 							let request_shutdown = Arc::clone(&thread_shutdown_requested);
 							let request_running = Arc::clone(&thread_running);
+							let connection_counter = Arc::clone(&thread_active_connections);
 							let request_counter = Arc::clone(&thread_active_requests);
 
 							tokio::spawn(async move {
@@ -1071,9 +1089,10 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 									request_indexing,
 									request_shutdown,
 									request_running,
+									request_counter,
 								)
 								.await;
-								request_counter.fetch_sub(1, Ordering::Release);
+								connection_counter.fetch_sub(1, Ordering::Release);
 							});
 						}
 						Ok(Err(error)) => {
@@ -1096,7 +1115,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 			while thread_running.load(Ordering::Relaxed) {
 				match listener.accept() {
 					Ok(stream) => {
-						if !reserve_service_request_slot(&thread_active_requests) {
+						if !reserve_service_request_slot(&thread_active_connections) {
 							eprintln!(
 								"GitManager service IPC: rejected a request because all {} handler slots are occupied.",
 								MAX_CONCURRENT_SERVICE_REQUESTS
@@ -1113,6 +1132,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 						let request_indexing = Arc::clone(&thread_indexing);
 						let request_shutdown = Arc::clone(&thread_shutdown_requested);
 						let request_running = Arc::clone(&thread_running);
+						let connection_counter = Arc::clone(&thread_active_connections);
 						let request_counter = Arc::clone(&thread_active_requests);
 						if let Err(error) = thread::Builder::new()
 							.name("gitmanager-service-request".to_string())
@@ -1127,11 +1147,12 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 									&request_indexing,
 									&request_shutdown,
 									&request_running,
+									Arc::clone(&request_counter),
 								);
-								request_counter.fetch_sub(1, Ordering::Release);
+								connection_counter.fetch_sub(1, Ordering::Release);
 							})
 						{
-							thread_active_requests.fetch_sub(1, Ordering::Release);
+							thread_active_connections.fetch_sub(1, Ordering::Release);
 							eprintln!("GitManager service could not dispatch a control request: {error}");
 						}
 					}
@@ -2398,6 +2419,7 @@ async fn handle_windows_service_connection(
     indexing: Arc<AtomicBool>,
     shutdown_requested: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
+    active_requests: Arc<AtomicUsize>,
 ) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -2419,6 +2441,7 @@ async fn handle_windows_service_connection(
         if request_frame.is_err() {
             break;
         }
+        let _active_request = ActiveServiceRequest::begin(&active_requests);
 
         let request_token = token.clone();
         let request_state = Arc::clone(&state);
@@ -2490,6 +2513,7 @@ fn handle_service_connection(
     indexing: &AtomicBool,
     shutdown_requested: &AtomicBool,
     running: &AtomicBool,
+    active_requests: Arc<AtomicUsize>,
 ) {
     // A connected UI keeps this stream open for its lifetime. EOF or an invalid
     // frame closes only this session; the listener and other clients continue.
@@ -2500,6 +2524,7 @@ fn handle_service_connection(
         if request_frame.is_err() {
             break;
         }
+        let _active_request = ActiveServiceRequest::begin(&active_requests);
         let (maybe_bytes, shutdown_after_response) = dispatch_service_session_frame(
             request_frame,
             token,
