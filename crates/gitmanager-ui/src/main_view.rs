@@ -6,6 +6,7 @@ use gpui_kit::component::{
     button::Button,
     Selectable as _,
     switch::Switch,
+    input::{Input, InputEvent, InputState},
     Root,
 };
 use gpui_kit::{AppContext as _, *};
@@ -45,18 +46,28 @@ pub struct MainView {
     workspace: Entity<WorkspaceStore>,
     page: Page,
     selected_repo_id: Option<String>,
+    repository_filter: Entity<InputState>,
     _store_observer: Subscription,
+    _filter_subscription: Subscription,
 }
 
 impl MainView {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let observer = cx.observe(&workspace, |_, _, cx| cx.notify());
+        let repository_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repositories by name or path"));
+        let filter_subscription = cx.subscribe_in(&repository_filter, window, |_, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         let mut view = Self {
             workspace: workspace.clone(),
             page: Page::Repositories,
             selected_repo_id: None,
+            repository_filter,
             _store_observer: observer,
+            _filter_subscription: filter_subscription,
         };
         if workspace.read(cx).snapshot.is_none() {
             view.refresh(cx);
@@ -242,9 +253,18 @@ impl MainView {
     }
 
     fn render_repositories(&self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
-        let mut list = v_flex().gap_1();
+        let mut list = v_flex().gap_2();
+        let filter = self.repository_filter.read(cx).value().to_string().to_lowercase();
         if let Some(snapshot) = &store.snapshot {
-            for (index, repository) in snapshot.repositories.repositories.iter().take(80).enumerate() {
+            let filtered_repositories = snapshot.repositories.repositories.iter()
+                .filter(|repository| {
+                    filter.is_empty()
+                        || repository.name.to_lowercase().contains(&filter)
+                        || repository.path.to_lowercase().contains(&filter)
+                })
+                .collect::<Vec<_>>();
+            list = list.child(Input::new(&self.repository_filter));
+            for (index, repository) in filtered_repositories.iter().take(80).enumerate() {
                 let id = repository.id.clone();
                 let selected = self.selected_repo_id.as_deref() == Some(repository.id.as_str())
                     || (self.selected_repo_id.is_none() && index == 0);
@@ -266,11 +286,13 @@ impl MainView {
                         .child(div().font_medium().child("No repositories indexed"))
                         .child(div().text_sm().child("Run a scan to find local Git repositories.")),
                 );
-            } else if snapshot.repositories.repositories.len() > 80 {
+            } else if filtered_repositories.is_empty() {
+                list = list.child(div().p_3().text_sm().child("No repositories match this filter."));
+            } else if filtered_repositories.len() > 80 {
                 list = list.child(
                     div()
                         .text_sm()
-                        .child(format!("Showing 80 of {} repositories", snapshot.repositories.repositories.len())),
+                        .child(format!("Showing 80 of {} matching repositories", filtered_repositories.len())),
                 );
             }
         } else {
