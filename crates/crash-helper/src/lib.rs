@@ -677,13 +677,13 @@ struct ServiceRequest {
     command: ServiceCommand,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct ServiceSessionRequest {
     request_id: u64,
     request: ServiceRequest,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct ServiceSessionResponse {
     request_id: u64,
     response: ServiceResponse,
