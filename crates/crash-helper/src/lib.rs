@@ -64,9 +64,9 @@ const UI_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 const UI_RECOVERY_GRACE: Duration = Duration::from_secs(15);
 const SUPERVISOR_POLL: Duration = Duration::from_millis(400);
 const MAX_MESSAGE_BYTES: u64 = 8 * 1024 * 1024;
-pub const SERVICE_PROTOCOL_VERSION: u32 = 6;
+pub const SERVICE_PROTOCOL_VERSION: u32 = 7;
 const MAX_CONCURRENT_SERVICE_REQUESTS: usize = 32;
-pub const SERVICE_GENERATION: u32 = 7;
+pub const SERVICE_GENERATION: u32 = 8;
 
 // Set only by this process's Status probe. On Windows, the kernel-reported
 // named-pipe server PID remains available even if the peer closes before
@@ -75,6 +75,36 @@ pub const SERVICE_GENERATION: u32 = 7;
 static LAST_SERVICE_CONTROL_PEER_PID: AtomicU32 = AtomicU32::new(0);
 #[cfg(windows)]
 static WINDOWS_IPC_RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+
+#[cfg(unix)]
+struct UnixServiceClient {
+    endpoint_name: String,
+    token: String,
+    next_request_id: u64,
+    stream: LocalSocketStream,
+}
+
+#[cfg(unix)]
+static UNIX_SERVICE_CLIENT: OnceLock<Mutex<Option<UnixServiceClient>>> = OnceLock::new();
+
+#[cfg(windows)]
+type WindowsServicePipe =
+    interprocess::os::windows::named_pipe::tokio::DuplexPipeStream<
+        interprocess::os::windows::named_pipe::pipe_mode::Bytes,
+    >;
+
+#[cfg(windows)]
+struct WindowsServiceClient {
+    endpoint_name: String,
+    token: String,
+    next_request_id: u64,
+    server_pid: u32,
+    pipe: WindowsServicePipe,
+}
+
+#[cfg(windows)]
+static WINDOWS_SERVICE_CLIENT: OnceLock<tokio::sync::Mutex<Option<WindowsServiceClient>>> =
+    OnceLock::new();
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Endpoint {
@@ -643,6 +673,18 @@ enum ServiceCommand {
 struct ServiceRequest {
     token: String,
     command: ServiceCommand,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ServiceSessionRequest {
+    request_id: u64,
+    request: ServiceRequest,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ServiceSessionResponse {
+    request_id: u64,
+    response: ServiceResponse,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -2345,154 +2387,197 @@ fn dispatch_service_request_frame(
 /// operations never stall concurrent UI status or read requests.
 #[cfg(windows)]
 async fn handle_windows_service_connection(
-	mut stream: interprocess::local_socket::tokio::Stream,
-	token: String,
-	state: Arc<ServiceState>,
-	scan_requested: Arc<AtomicBool>,
-	remote_check_requested: Arc<AtomicBool>,
-	remote_check_running: Arc<AtomicBool>,
-	indexing: Arc<AtomicBool>,
-	shutdown_requested: Arc<AtomicBool>,
-	running: Arc<AtomicBool>,
+    mut stream: interprocess::local_socket::tokio::Stream,
+    token: String,
+    state: Arc<ServiceState>,
+    scan_requested: Arc<AtomicBool>,
+    remote_check_requested: Arc<AtomicBool>,
+    remote_check_running: Arc<AtomicBool>,
+    indexing: Arc<AtomicBool>,
+    shutdown_requested: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
 ) {
-	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-	let request_frame: io::Result<Vec<u8>> = match tokio::time::timeout(
-		Duration::from_secs(5),
-		async {
-			let mut header = [0u8; 4];
-			stream.read_exact(&mut header).await?;
-			let length = u32::from_be_bytes(header) as u64;
-			if length == 0 || length >= MAX_MESSAGE_BYTES {
-				return Err(io::Error::new(
-					io::ErrorKind::InvalidData,
-					"Service IPC frame has an invalid length",
-				));
-			}
-			let mut payload = vec![0u8; length as usize];
-			stream.read_exact(&mut payload).await?;
-			Ok(payload)
-		},
-	)
-	.await
-	{
-		Ok(result) => result,
-		Err(_) => Err(io::Error::new(
-			io::ErrorKind::TimedOut,
-			"Timed out waiting for Windows Named Pipe request frame",
-		)),
-	};
+    while running.load(Ordering::Acquire) {
+        let request_frame = async {
+            let mut header = [0u8; 4];
+            stream.read_exact(&mut header).await?;
+            let length = u32::from_be_bytes(header) as u64;
+            if length == 0 || length >= MAX_MESSAGE_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Service IPC frame has an invalid length",
+                ));
+            }
+            let mut payload = vec![0u8; length as usize];
+            stream.read_exact(&mut payload).await?;
+            Ok::<Vec<u8>, io::Error>(payload)
+        }.await;
+        if request_frame.is_err() {
+            break;
+        }
 
-	let dispatch_result = tokio::task::spawn_blocking(move || {
-		dispatch_service_request_frame(
-			request_frame,
-			&token,
-			&state,
-			&scan_requested,
-			&remote_check_requested,
-			&remote_check_running,
-			&indexing,
-		)
-	})
-	.await;
+        let request_token = token.clone();
+        let request_state = Arc::clone(&state);
+        let request_scan = Arc::clone(&scan_requested);
+        let request_remote_check = Arc::clone(&remote_check_requested);
+        let request_remote_running = Arc::clone(&remote_check_running);
+        let request_indexing = Arc::clone(&indexing);
+        let dispatch_result = tokio::task::spawn_blocking(move || {
+            dispatch_service_session_frame(
+                request_frame,
+                &request_token,
+                &request_state,
+                &request_scan,
+                &request_remote_check,
+                &request_remote_running,
+                &request_indexing,
+            )
+        }).await;
 
-	let (maybe_bytes, shutdown_after_response) = match dispatch_result {
-		Ok(pair) => pair,
-		Err(error) => {
-			eprintln!("GitManager service IPC: request worker panicked: {error}");
-			return;
-		}
-	};
+        let (maybe_bytes, shutdown_after_response) = match dispatch_result {
+            Ok(pair) => pair,
+            Err(error) => {
+                eprintln!("GitManager service IPC: request worker panicked: {error}");
+                break;
+            }
+        };
+        let Some(response_bytes) = maybe_bytes else {
+            break;
+        };
+        if response_bytes.is_empty() || response_bytes.len() as u64 >= MAX_MESSAGE_BYTES {
+            break;
+        }
+        let Ok(length) = u32::try_from(response_bytes.len()) else {
+            break;
+        };
+        let mut frame = Vec::with_capacity(response_bytes.len() + 4);
+        frame.extend_from_slice(&length.to_be_bytes());
+        frame.extend_from_slice(&response_bytes);
 
-	if let Some(response_bytes) = maybe_bytes {
-		if response_bytes.is_empty() || response_bytes.len() as u64 >= MAX_MESSAGE_BYTES {
-			return;
-		}
-		let Ok(length) = u32::try_from(response_bytes.len()) else {
-			return;
-		};
-		let mut frame = Vec::with_capacity(response_bytes.len() + 4);
-		frame.extend_from_slice(&length.to_be_bytes());
-		frame.extend_from_slice(&response_bytes);
-
-		let write_result = tokio::time::timeout(Duration::from_secs(15), async {
-			stream.write_all(&frame).await?;
-			stream.flush().await
-		})
-		.await;
-
-		let response_sent = match write_result {
-			Ok(Ok(())) => true,
-			Ok(Err(error)) => {
-				eprintln!(
-					"GitManager service IPC: could not send {}-byte response frame: {error}",
-					response_bytes.len()
-				);
-				false
-			}
-			Err(_) => {
-				eprintln!(
-					"GitManager service IPC: timed out sending {}-byte response frame.",
-					response_bytes.len()
-				);
-				false
-			}
-		};
-
-		if response_sent && shutdown_after_response {
-			shutdown_requested.store(true, Ordering::Release);
-			running.store(false, Ordering::Release);
-		}
-	}
+        let write_result = tokio::time::timeout(Duration::from_secs(15), async {
+            stream.write_all(&frame).await?;
+            stream.flush().await
+        }).await;
+        let response_sent = matches!(write_result, Ok(Ok(())));
+        if !response_sent {
+            match write_result {
+                Ok(Err(error)) => eprintln!("GitManager service IPC: could not send session response: {error}"),
+                Err(_) => eprintln!("GitManager service IPC: timed out sending session response."),
+                _ => {}
+            }
+            break;
+        }
+        if shutdown_after_response {
+            shutdown_requested.store(true, Ordering::Release);
+            running.store(false, Ordering::Release);
+            break;
+        }
+    }
 }
 
 #[cfg(unix)]
 fn handle_service_connection(
-	mut stream: LocalSocketStream,
-	token: &str,
-	state: &ServiceState,
-	scan_requested: &AtomicBool,
-	remote_check_requested: &AtomicBool,
-	remote_check_running: &AtomicBool,
-	indexing: &AtomicBool,
-	shutdown_requested: &AtomicBool,
-	running: &AtomicBool,
+    mut stream: LocalSocketStream,
+    token: &str,
+    state: &ServiceState,
+    scan_requested: &AtomicBool,
+    remote_check_requested: &AtomicBool,
+    remote_check_running: &AtomicBool,
+    indexing: &AtomicBool,
+    shutdown_requested: &AtomicBool,
+    running: &AtomicBool,
 ) {
-	let _ = stream.set_recv_timeout(Some(Duration::from_secs(5)));
-	let _ = stream.set_send_timeout(Some(Duration::from_secs(15)));
+    // A connected UI keeps this stream open for its lifetime. EOF or an invalid
+    // frame closes only this session; the listener and other clients continue.
+    let _ = stream.set_send_timeout(Some(Duration::from_secs(15)));
 
-	let request_frame = read_service_frame(&mut stream);
-	let (maybe_bytes, shutdown_after_response) = dispatch_service_request_frame(
-		request_frame,
-		token,
-		state,
-		scan_requested,
-		remote_check_requested,
-		remote_check_running,
-		indexing,
-	);
-
-	if let Some(response_bytes) = maybe_bytes {
-		let response_sent = match write_service_frame(&mut stream, &response_bytes) {
-			Ok(()) => true,
-			Err(error) => {
-				eprintln!(
-					"GitManager service IPC: could not send {}-byte response frame: {error}",
-					response_bytes.len()
-				);
-				false
-			}
-		};
-
-		// Do not stop the listener until the caller has received its
-		// acknowledgement; then reject new work and let the service drain.
-		if response_sent && shutdown_after_response {
-			shutdown_requested.store(true, Ordering::Release);
-			running.store(false, Ordering::Release);
-		}
-	}
+    while running.load(Ordering::Acquire) {
+        let request_frame = read_service_frame(&mut stream);
+        if request_frame.is_err() {
+            break;
+        }
+        let (maybe_bytes, shutdown_after_response) = dispatch_service_session_frame(
+            request_frame,
+            token,
+            state,
+            scan_requested,
+            remote_check_requested,
+            remote_check_running,
+            indexing,
+        );
+        let Some(response_bytes) = maybe_bytes else {
+            break;
+        };
+        if let Err(error) = write_service_frame(&mut stream, &response_bytes) {
+            eprintln!(
+                "GitManager service IPC: could not send {}-byte session response: {error}",
+                response_bytes.len()
+            );
+            break;
+        }
+        if shutdown_after_response {
+            shutdown_requested.store(true, Ordering::Release);
+            running.store(false, Ordering::Release);
+            break;
+        }
+    }
 }
 
+
+fn dispatch_service_session_frame(
+    request_frame: io::Result<Vec<u8>>,
+    token: &str,
+    state: &ServiceState,
+    scan_requested: &AtomicBool,
+    remote_check_requested: &AtomicBool,
+    remote_check_running: &AtomicBool,
+    indexing: &AtomicBool,
+) -> (Option<Vec<u8>>, bool) {
+    let Ok(bytes) = request_frame else {
+        return (None, false);
+    };
+    let Ok(session_request) = serde_json::from_slice::<ServiceSessionRequest>(&bytes) else {
+        eprintln!("GitManager service IPC: rejected an invalid persistent-session envelope.");
+        return (None, false);
+    };
+    let request_id = session_request.request_id;
+    let request_bytes = match serde_json::to_vec(&session_request.request) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("GitManager service IPC: could not decode session request: {error}");
+            return (None, false);
+        }
+    };
+    let (response_bytes, shutdown_after_response) = dispatch_service_request_frame(
+        Ok(request_bytes),
+        token,
+        state,
+        scan_requested,
+        remote_check_requested,
+        remote_check_running,
+        indexing,
+    );
+    let Some(response_bytes) = response_bytes else {
+        return (None, shutdown_after_response);
+    };
+    let response = match serde_json::from_slice::<ServiceResponse>(&response_bytes) {
+        Ok(response) => response,
+        Err(error) => {
+            eprintln!("GitManager service IPC: service produced an invalid response: {error}");
+            return (None, shutdown_after_response);
+        }
+    };
+    let envelope = ServiceSessionResponse { request_id, response };
+    match serde_json::to_vec(&envelope) {
+        Ok(bytes) => (Some(bytes), shutdown_after_response),
+        Err(error) => {
+            eprintln!("GitManager service IPC: could not encode persistent-session response: {error}");
+            (None, shutdown_after_response)
+        }
+    }
+}
 
 fn is_legacy_protocol_command_compatible(command: &ServiceCommand) -> bool {
     matches!(command, ServiceCommand::Status)
