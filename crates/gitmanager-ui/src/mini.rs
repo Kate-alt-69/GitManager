@@ -71,6 +71,11 @@ impl MiniSurface {
     where
         F: FnOnce() -> Result<String, String> + Send + 'static,
     {
+        if self.workspace.read(cx).loading {
+            self.action_status = Some("Another service request is already running.".to_string());
+            cx.notify();
+            return;
+        }
         self.action_status = Some(progress.to_string());
         let revision = self.workspace.update(cx, |store, model_cx| {
             store.loading = true;
