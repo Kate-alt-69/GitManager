@@ -142,6 +142,37 @@ fn normalized_image_path(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
+/// Compare a live process image to the expected application path using a
+/// kernel process handle, rather than trusting argv[0] or a PID metadata file.
+pub(super) fn process_image_path_matches(
+    process_id: u32,
+    expected_executable: &Path,
+) -> Result<bool, String> {
+    if process_id <= 1 {
+        return Ok(false);
+    }
+    let process = OwnedHandle::new(
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) },
+        "OpenProcess for GitManager UI identity",
+    )?;
+    let mut image_buffer = vec![0u16; 32_768];
+    let mut image_length = image_buffer.len() as Dword;
+    if unsafe {
+        QueryFullProcessImageNameW(
+            process.0,
+            0,
+            image_buffer.as_mut_ptr(),
+            &mut image_length,
+        )
+    } == 0 {
+        return Err(last_error("QueryFullProcessImageNameW for GitManager UI identity"));
+    }
+    let actual = PathBuf::from(OsString::from_wide(
+        &image_buffer[..image_length as usize],
+    ));
+    Ok(normalized_image_path(&actual) == normalized_image_path(expected_executable))
+}
+
 /// Terminate only the expected packaged service executable.
 ///
 /// The process handle pins the kernel process object after OpenProcess, avoiding
