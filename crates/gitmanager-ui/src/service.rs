@@ -1,5 +1,5 @@
 use crash_helper::{EnqueueTaskRequest, ServiceStatus, TaskManagerSnapshot};
-use gpui_kit::{Entity, Global};
+use gpui_kit::{Context, Entity, Global};
 use std::sync::Arc;
 use gitmanager_core::{
     account_store::StoredAccount,
@@ -10,7 +10,6 @@ use gitmanager_core::{
 };
 
 /// One typed read of the service-owned workspace state.
-/// Main and Mini both use this client; neither owns a competing repository or task model.
 #[derive(Debug, Clone)]
 pub struct WorkspaceSnapshot {
     pub service: ServiceStatus,
@@ -21,25 +20,114 @@ pub struct WorkspaceSnapshot {
     pub accounts: Vec<StoredAccount>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GitManagerService;
-
-/// One application-wide snapshot observed by every Main and Mini window.
-/// The service remains the durable source of truth; this is only the UI cache.
+/// Shared GPUI model. Main and Mini hold handles to this same Entity.
 #[derive(Clone, Default)]
 pub struct WorkspaceStore {
     pub snapshot: Option<Arc<WorkspaceSnapshot>>,
     pub loading: bool,
     pub error: Option<String>,
-    pub revision: u64,
+    pub action_status: Option<String>,
+    revision: u64,
 }
 
+impl WorkspaceStore {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+
+        self.loading = true;
+        self.error = None;
+        self.revision = self.revision.wrapping_add(1);
+        let revision = self.revision;
+        cx.notify();
+
+        // The model Entity is retained by WorkspaceHandle, so this request
+        // continues even if the window that initiated it closes.
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { GitManagerService::load_workspace() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.revision != revision {
+                    return;
+                }
+                this.loading = false;
+                match result {
+                    Ok(snapshot) => {
+                        this.snapshot = Some(Arc::new(snapshot));
+                        this.error = None;
+                    }
+                    Err(error) => this.error = Some(error),
+                }
+                this.revision = this.revision.wrapping_add(1);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_action<F>(
+        &mut self,
+        progress: String,
+        action: F,
+        cx: &mut Context<Self>,
+    ) where
+        F: FnOnce() -> Result<String, String> + Send + 'static,
+    {
+        if self.loading {
+            self.action_status = Some("Another service request is already running.".to_string());
+            cx.notify();
+            return;
+        }
+
+        self.action_status = Some(progress);
+        self.loading = true;
+        self.error = None;
+        self.revision = self.revision.wrapping_add(1);
+        let revision = self.revision;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                let message = action()?;
+                let snapshot = GitManagerService::load_workspace();
+                Ok::<_, String>((message, snapshot))
+            }).await;
+
+            let _ = this.update(cx, |this, cx| {
+                if this.revision != revision {
+                    return;
+                }
+                match result {
+                    Ok((message, Ok(snapshot))) => {
+                        this.action_status = Some(message);
+                        this.snapshot = Some(Arc::new(snapshot));
+                        this.error = None;
+                    }
+                    Ok((message, Err(error))) => {
+                        this.action_status = Some(format!("{message}; refresh failed: {error}"));
+                    }
+                    Err(error) => {
+                        this.action_status = Some(error);
+                    }
+                }
+                this.loading = false;
+                this.revision = this.revision.wrapping_add(1);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
 
 /// App-wide lookup for the shared workspace model Entity.
 #[derive(Clone)]
 pub struct WorkspaceHandle(pub Entity<WorkspaceStore>);
 
 impl Global for WorkspaceHandle {}
+
+pub struct GitManagerService;
 
 impl GitManagerService {
     pub fn load_workspace() -> Result<WorkspaceSnapshot, String> {

@@ -44,9 +44,7 @@ pub struct MainView {
     workspace: Entity<WorkspaceStore>,
     page: Page,
     selected_repo_id: Option<String>,
-    action_status: Option<String>,
     _store_observer: Subscription,
-    request_task: Option<Task<()>>,
 }
 
 impl MainView {
@@ -57,9 +55,7 @@ impl MainView {
             workspace: workspace.clone(),
             page: Page::Repositories,
             selected_repo_id: None,
-            action_status: None,
             _store_observer: observer,
-            request_task: None,
         };
         if workspace.read(cx).snapshot.is_none() {
             view.refresh(cx);
@@ -84,108 +80,16 @@ impl MainView {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.workspace.read(cx).loading {
-            return;
-        }
-        let revision = self.workspace.update(cx, |store, model_cx| {
-            store.loading = true;
-            store.error = None;
-            store.revision = store.revision.wrapping_add(1);
-            let revision = store.revision;
-            model_cx.notify();
-            revision
-        });
-
-        self.request_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { GitManagerService::load_workspace() })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.workspace.update(cx, |store, model_cx| {
-                    if store.revision != revision {
-                        return;
-                    }
-                    store.loading = false;
-                    match result {
-                        Ok(snapshot) => {
-                            store.snapshot = Some(std::sync::Arc::new(snapshot));
-                            store.error = None;
-                        }
-                        Err(error) => store.error = Some(error),
-                    }
-                    store.revision = store.revision.wrapping_add(1);
-                    model_cx.notify();
-                });
-            });
-        }));
+        self.workspace.update(cx, |store, cx| store.refresh(cx));
     }
 
     fn run_action<F>(&mut self, progress: &str, action: F, cx: &mut Context<Self>)
     where
         F: FnOnce() -> Result<String, String> + Send + 'static,
     {
-        if self.workspace.read(cx).loading {
-            self.action_status = Some("Another service request is already running.".to_string());
-            cx.notify();
-            return;
-        }
-        self.action_status = Some(progress.to_string());
-        let revision = self.workspace.update(cx, |store, model_cx| {
-            store.loading = true;
-            store.error = None;
-            store.revision = store.revision.wrapping_add(1);
-            let revision = store.revision;
-            model_cx.notify();
-            revision
+        self.workspace.update(cx, |store, cx| {
+            store.run_action(progress.to_string(), action, cx)
         });
-        cx.notify();
-
-        self.request_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move {
-                let message = action()?;
-                let snapshot = GitManagerService::load_workspace();
-                Ok::<_, String>((message, snapshot))
-            }).await;
-
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok((message, Ok(snapshot))) => {
-                        this.action_status = Some(message);
-                        this.workspace.update(cx, |store, model_cx| {
-                            if store.revision != revision {
-                                return;
-                            }
-                            store.snapshot = Some(std::sync::Arc::new(snapshot));
-                            store.loading = false;
-                            store.error = None;
-                            store.revision = store.revision.wrapping_add(1);
-                            model_cx.notify();
-                        });
-                    }
-                    Ok((message, Err(error))) => {
-                        this.action_status = Some(format!("{message}; refresh failed: {error}"));
-                        this.workspace.update(cx, |store, model_cx| {
-                            if store.revision == revision {
-                                store.loading = false;
-                                store.revision = store.revision.wrapping_add(1);
-                            }
-                            model_cx.notify();
-                        });
-                    }
-                    Err(error) => {
-                        this.action_status = Some(error.clone());
-                        this.workspace.update(cx, |store, model_cx| {
-                            if store.revision == revision {
-                                store.loading = false;
-                                store.revision = store.revision.wrapping_add(1);
-                            }
-                            model_cx.notify();
-                        });
-                    }
-                }
-                cx.notify();
-            });
-        }));
     }
 
     fn request_scan(&mut self, cx: &mut Context<Self>) {
@@ -652,7 +556,7 @@ impl Render for MainView {
             .v_flex()
             .gap_3()
             .child(content);
-        let content = if let Some(status) = self.action_status.clone() {
+        let content = if let Some(status) = store.action_status.clone() {
             content.child(div().text_sm().text_color(cx.theme().muted_foreground).child(status))
         } else {
             content
