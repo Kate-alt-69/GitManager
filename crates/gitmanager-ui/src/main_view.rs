@@ -1,5 +1,5 @@
 use crate::mini::MiniSurface;
-use crate::service::{GitManagerService, WorkspaceStore};
+use crate::service::{GitManagerService, WorkspaceHandle, WorkspaceStore};
 use gpui_kit::component::{
     ActiveTheme as _,
     button::Button,
@@ -41,6 +41,7 @@ impl Page {
 }
 
 pub struct MainView {
+    workspace: Entity<WorkspaceStore>,
     page: Page,
     selected_repo_id: Option<String>,
     action_status: Option<String>,
@@ -50,15 +51,17 @@ pub struct MainView {
 
 impl MainView {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
-        let observer = cx.observe_global::<WorkspaceStore>(|_, cx| cx.notify());
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let observer = cx.observe(&workspace, |_, _, cx| cx.notify());
         let mut view = Self {
+            workspace: workspace.clone(),
             page: Page::Repositories,
             selected_repo_id: None,
             action_status: None,
             _store_observer: observer,
             request_task: None,
         };
-        if cx.global::<WorkspaceStore>().snapshot.is_none() {
+        if workspace.read(cx).snapshot.is_none() {
             view.refresh(cx);
         }
         view
@@ -81,22 +84,24 @@ impl MainView {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if cx.global::<WorkspaceStore>().loading {
+        if self.workspace.read(cx).loading {
             return;
         }
-        let revision = cx.update_global::<WorkspaceStore, _>(|store, _| {
+        let revision = self.workspace.update(cx, |store, model_cx| {
             store.loading = true;
             store.error = None;
             store.revision = store.revision.wrapping_add(1);
-            store.revision
+            let revision = store.revision;
+            model_cx.notify();
+            revision
         });
 
         self.request_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move { GitManagerService::load_workspace() })
                 .await;
-            let _ = this.update(cx, |_, cx| {
-                cx.update_global::<WorkspaceStore, _>(|store, _| {
+            let _ = this.update(cx, |this, cx| {
+                this.workspace.update(cx, |store, model_cx| {
                     if store.revision != revision {
                         return;
                     }
@@ -109,6 +114,7 @@ impl MainView {
                         Err(error) => store.error = Some(error),
                     }
                     store.revision = store.revision.wrapping_add(1);
+                    model_cx.notify();
                 });
             });
         }));
@@ -119,11 +125,13 @@ impl MainView {
         F: FnOnce() -> Result<String, String> + Send + 'static,
     {
         self.action_status = Some(progress.to_string());
-        let revision = cx.update_global::<WorkspaceStore, _>(|store, _| {
+        let revision = self.workspace.update(cx, |store, model_cx| {
             store.loading = true;
             store.error = None;
             store.revision = store.revision.wrapping_add(1);
-            store.revision
+            let revision = store.revision;
+            model_cx.notify();
+            revision
         });
         cx.notify();
 
@@ -138,32 +146,35 @@ impl MainView {
                 match result {
                     Ok((message, Ok(snapshot))) => {
                         this.action_status = Some(message);
-                        cx.update_global::<WorkspaceStore, _>(|store, _| {
+                        this.workspace.update(cx, |store, model_cx| {
                             if store.revision != revision {
                                 return;
                             }
-                            store.snapshot = Some(snapshot);
+                            store.snapshot = Some(std::sync::Arc::new(snapshot));
                             store.loading = false;
                             store.error = None;
                             store.revision = store.revision.wrapping_add(1);
+                            model_cx.notify();
                         });
                     }
                     Ok((message, Err(error))) => {
                         this.action_status = Some(format!("{message}; refresh failed: {error}"));
-                        cx.update_global::<WorkspaceStore, _>(|store, _| {
+                        this.workspace.update(cx, |store, model_cx| {
                             if store.revision == revision {
                                 store.loading = false;
                                 store.revision = store.revision.wrapping_add(1);
                             }
+                            model_cx.notify();
                         });
                     }
                     Err(error) => {
                         this.action_status = Some(error.clone());
-                        cx.update_global::<WorkspaceStore, _>(|store, _| {
+                        this.workspace.update(cx, |store, model_cx| {
                             if store.revision == revision {
                                 store.loading = false;
                                 store.revision = store.revision.wrapping_add(1);
                             }
+                            model_cx.notify();
                         });
                     }
                 }
@@ -210,7 +221,7 @@ impl MainView {
         cx: &mut Context<Self>,
         update: impl FnOnce(&mut gitmanager_core::app_preferences::AppPreferences),
     ) {
-        let Some(mut preferences) = cx.global::<WorkspaceStore>()
+        let Some(mut preferences) = self.workspace.read(cx)
             .snapshot
             .as_ref()
             .map(|snapshot| snapshot.preferences.clone())
@@ -597,7 +608,7 @@ impl MainView {
 
 impl Render for MainView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let store = cx.global::<WorkspaceStore>().clone();
+        let store = self.workspace.read(cx).clone();
         let navigation = v_flex()
             .w_56()
             .h_full()

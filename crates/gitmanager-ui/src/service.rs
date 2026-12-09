@@ -1,5 +1,5 @@
 use crash_helper::{EnqueueTaskRequest, ServiceStatus, TaskManagerSnapshot};
-use gpui_kit::Global;
+use gpui_kit::{Entity, Global};
 use std::sync::Arc;
 use gitmanager_core::{
     account_store::StoredAccount,
@@ -34,7 +34,12 @@ pub struct WorkspaceStore {
     pub revision: u64,
 }
 
-impl Global for WorkspaceStore {}
+
+/// App-wide lookup for the shared workspace model Entity.
+#[derive(Clone)]
+pub struct WorkspaceHandle(pub Entity<WorkspaceStore>);
+
+impl Global for WorkspaceHandle {}
 
 impl GitManagerService {
     pub fn load_workspace() -> Result<WorkspaceSnapshot, String> {

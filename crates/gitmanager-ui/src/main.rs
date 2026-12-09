@@ -1,4 +1,4 @@
-use gitmanager_ui::{main_view::MainView, mini::MiniSurface, service::WorkspaceStore};
+use gitmanager_ui::{main_view::MainView, mini::MiniSurface, service::{WorkspaceHandle, WorkspaceStore}};
 use gpui_kit::{AppContext as _, *};
 use std::ffi::OsString;
 use std::sync::{
@@ -51,7 +51,8 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            cx.set_global(WorkspaceStore::default());
+            let workspace = cx.new(|_| WorkspaceStore::default());
+            cx.set_global(WorkspaceHandle(workspace));
 
             if mini_mode {
                 let options = WindowOptions {

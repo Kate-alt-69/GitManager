@@ -1,5 +1,5 @@
 use crate::main_view::MainView;
-use crate::service::{GitManagerService, WorkspaceStore};
+use crate::service::{GitManagerService, WorkspaceHandle, WorkspaceStore};
 use gpui_kit::component::{
     ActiveTheme as _,
     button::Button,
@@ -8,6 +8,7 @@ use gpui_kit::component::{
 use gpui_kit::{AppContext as _, *};
 
 pub struct MiniSurface {
+    workspace: Entity<WorkspaceStore>,
     action_status: Option<String>,
     _store_observer: Subscription,
     request_task: Option<Task<()>>,
@@ -15,35 +16,39 @@ pub struct MiniSurface {
 
 impl MiniSurface {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
-        let observer = cx.observe_global::<WorkspaceStore>(|_, cx| cx.notify());
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let observer = cx.observe(&workspace, |_, _, cx| cx.notify());
         let mut view = Self {
+            workspace: workspace.clone(),
             action_status: None,
             _store_observer: observer,
             request_task: None,
         };
-        if cx.global::<WorkspaceStore>().snapshot.is_none() {
+        if workspace.read(cx).snapshot.is_none() {
             view.refresh(cx);
         }
         view
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if cx.global::<WorkspaceStore>().loading {
+        if self.workspace.read(cx).loading {
             return;
         }
-        let revision = cx.update_global::<WorkspaceStore, _>(|store, _| {
+        let revision = self.workspace.update(cx, |store, model_cx| {
             store.loading = true;
             store.error = None;
             store.revision = store.revision.wrapping_add(1);
-            store.revision
+            let revision = store.revision;
+            model_cx.notify();
+            revision
         });
 
         self.request_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move { GitManagerService::load_workspace() })
                 .await;
-            let _ = this.update(cx, |_, cx| {
-                cx.update_global::<WorkspaceStore, _>(|store, _| {
+            let _ = this.update(cx, |this, cx| {
+                this.workspace.update(cx, |store, model_cx| {
                     if store.revision != revision {
                         return;
                     }
@@ -56,6 +61,7 @@ impl MiniSurface {
                         Err(error) => store.error = Some(error),
                     }
                     store.revision = store.revision.wrapping_add(1);
+                    model_cx.notify();
                 });
             });
         }));
@@ -66,11 +72,13 @@ impl MiniSurface {
         F: FnOnce() -> Result<String, String> + Send + 'static,
     {
         self.action_status = Some(progress.to_string());
-        let revision = cx.update_global::<WorkspaceStore, _>(|store, _| {
+        let revision = self.workspace.update(cx, |store, model_cx| {
             store.loading = true;
             store.error = None;
             store.revision = store.revision.wrapping_add(1);
-            store.revision
+            let revision = store.revision;
+            model_cx.notify();
+            revision
         });
         cx.notify();
 
@@ -85,32 +93,35 @@ impl MiniSurface {
                 match result {
                     Ok((message, Ok(snapshot))) => {
                         this.action_status = Some(message);
-                        cx.update_global::<WorkspaceStore, _>(|store, _| {
+                        this.workspace.update(cx, |store, model_cx| {
                             if store.revision != revision {
                                 return;
                             }
-                            store.snapshot = Some(snapshot);
+                            store.snapshot = Some(std::sync::Arc::new(snapshot));
                             store.loading = false;
                             store.error = None;
                             store.revision = store.revision.wrapping_add(1);
+                            model_cx.notify();
                         });
                     }
                     Ok((message, Err(error))) => {
                         this.action_status = Some(format!("{message}; refresh failed: {error}"));
-                        cx.update_global::<WorkspaceStore, _>(|store, _| {
+                        this.workspace.update(cx, |store, model_cx| {
                             if store.revision == revision {
                                 store.loading = false;
                                 store.revision = store.revision.wrapping_add(1);
                             }
+                            model_cx.notify();
                         });
                     }
                     Err(error) => {
                         this.action_status = Some(error.clone());
-                        cx.update_global::<WorkspaceStore, _>(|store, _| {
+                        this.workspace.update(cx, |store, model_cx| {
                             if store.revision == revision {
                                 store.loading = false;
                                 store.revision = store.revision.wrapping_add(1);
                             }
+                            model_cx.notify();
                         });
                     }
                 }
@@ -169,7 +180,7 @@ impl MiniSurface {
 
 impl Render for MiniSurface {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let store = cx.global::<WorkspaceStore>().clone();
+        let store = self.workspace.read(cx).clone();
         let mut content = v_flex().size_full().gap_3().p_4();
         content = content.child(
             h_flex()
