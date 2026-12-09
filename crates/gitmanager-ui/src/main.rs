@@ -1,4 +1,5 @@
 use gitmanager_ui::{main_view::MainView, mini::MiniSurface, service::{WorkspaceHandle, WorkspaceStore}};
+use gpui_kit::component::Root;
 use gpui_kit::{AppContext as _, *};
 use std::ffi::OsString;
 use std::sync::{
@@ -62,7 +63,8 @@ fn main() {
                     ..Default::default()
                 };
                 gpui_kit::open_window(options, cx, |window, cx| {
-                    cx.new(|cx| MiniSurface::new(window, cx))
+                    let view = cx.new(|cx| MiniSurface::new(window, cx));
+                    cx.new(|cx| Root::new(view, window, cx))
                 })
                 .detach_and_log_err(cx);
             } else {
@@ -73,7 +75,8 @@ fn main() {
                     ..Default::default()
                 };
                 gpui_kit::open_window(options, cx, |window, cx| {
-                    cx.new(|cx| MainView::new(window, cx))
+                    let view = cx.new(|cx| MainView::new(window, cx));
+                    cx.new(|cx| Root::new(view, window, cx))
                 })
                 .detach_and_log_err(cx);
             }
