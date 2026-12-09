@@ -157,6 +157,24 @@ impl MainView {
         }, cx);
     }
 
+    fn redo_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
+        self.run_action("Checking the recorded repository state before Redo…", move || {
+            GitManagerService::redo(task_id)
+        }, cx);
+    }
+
+    fn mark_notification_read(&mut self, id: String, cx: &mut Context<Self>) {
+        self.run_action("Marking notification as read…", move || {
+            GitManagerService::mark_notification_read(id).map(|_| "Notification marked as read".to_string())
+        }, cx);
+    }
+
+    fn dismiss_notification(&mut self, id: String, cx: &mut Context<Self>) {
+        self.run_action("Dismissing notification…", move || {
+            GitManagerService::dismiss_notification(id).map(|_| "Notification dismissed".to_string())
+        }, cx);
+    }
+
     fn set_queue_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         self.run_action(
             if paused { "Pausing queued work…" } else { "Resuming queued work…" },
@@ -478,6 +496,9 @@ impl MainView {
             if entry.reversible && entry.status == "applied" {
                 let task_id = entry.id;
                 row = row.child(Button::new(("undo-task", task_id)).label("Undo").on_click(cx.listener(move |this, _, _, cx| this.undo_task(task_id, cx))));
+            } else if entry.reversible && entry.status == "reverted" {
+                let task_id = entry.id;
+                row = row.child(Button::new(("redo-task", task_id)).label("Redo").on_click(cx.listener(move |this, _, _, cx| this.redo_task(task_id, cx))));
             }
             history = history.child(row);
         }
@@ -487,16 +508,23 @@ impl MainView {
 
         let mut notifications = v_flex().gap_2();
         for notification in snapshot.notifications.iter().take(6) {
-            notifications = notifications.child(
-                div()
-                    .v_flex()
-                    .gap_1()
-                    .p_3()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(div().font_medium().child(notification.title.clone()))
-                    .child(div().text_sm().child(notification.body.clone())),
+            let id = notification.id.clone();
+            let dismiss_id = id.clone();
+            let mut row = div()
+                .v_flex()
+                .gap_2()
+                .p_3()
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(div().font_medium().child(notification.title.clone()))
+                .child(div().text_sm().child(notification.body.clone()));
+            row = row.child(
+                h_flex()
+                    .gap_2()
+                    .child(Button::new(("read-notification", id.clone())).label("Mark read").on_click(cx.listener(move |this, _, _, cx| this.mark_notification_read(id.clone(), cx))))
+                    .child(Button::new(("dismiss-notification", dismiss_id.clone())).label("Dismiss").on_click(cx.listener(move |this, _, _, cx| this.dismiss_notification(dismiss_id.clone(), cx)))),
             );
+            notifications = notifications.child(row);
         }
         if snapshot.notifications.is_empty() {
             notifications = notifications.child(div().p_3().child("No notifications."));
