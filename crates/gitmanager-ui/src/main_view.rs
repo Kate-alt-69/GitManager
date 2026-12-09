@@ -1,5 +1,6 @@
 use crate::mini::MiniSurface;
 use crash_helper::EnqueueTaskRequest;
+use gitmanager_core::models::{PullPreview, RepositoryCommitPreview, WorktreeChange};
 use crate::service::{GitManagerService, WorkspaceHandle, WorkspaceStore};
 use gpui_kit::component::{
     ActiveTheme as _,
@@ -47,6 +48,16 @@ pub struct MainView {
     page: Page,
     selected_repo_id: Option<String>,
     repository_filter: Entity<InputState>,
+    commit_message: Entity<InputState>,
+    loaded_repo_path: Option<String>,
+    repo_changes: Vec<WorktreeChange>,
+    repo_changes_loading: bool,
+    repo_changes_error: Option<String>,
+    repo_operation_status: Option<String>,
+    selected_diff: Option<(String, bool, String)>,
+    commit_preview: Option<RepositoryCommitPreview>,
+    pull_preview: Option<PullPreview>,
+    pull_preview_error: Option<String>,
     _store_observer: Subscription,
     _filter_subscription: Subscription,
 }
@@ -56,6 +67,7 @@ impl MainView {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let observer = cx.observe(&workspace, |_, _, cx| cx.notify());
         let repository_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repositories by name or path"));
+        let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message (max 200 characters)"));
         let filter_subscription = cx.subscribe_in(&repository_filter, window, |_, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -66,6 +78,16 @@ impl MainView {
             page: Page::Repositories,
             selected_repo_id: None,
             repository_filter,
+            commit_message,
+            loaded_repo_path: None,
+            repo_changes: Vec::new(),
+            repo_changes_loading: false,
+            repo_changes_error: None,
+            repo_operation_status: None,
+            selected_diff: None,
+            commit_preview: None,
+            pull_preview: None,
+            pull_preview_error: None,
             _store_observer: observer,
             _filter_subscription: filter_subscription,
         };
@@ -149,6 +171,208 @@ impl MainView {
             })?;
             Ok(format!("Task #{id} queued"))
         }, cx);
+    }
+
+    fn load_repository_changes(&mut self, repo_path: String, cx: &mut Context<Self>) {
+        if self.loaded_repo_path.as_deref() == Some(repo_path.as_str()) && !self.repo_changes_loading {
+            return;
+        }
+        self.loaded_repo_path = Some(repo_path.clone());
+        self.repo_changes_loading = true;
+        self.repo_changes_error = None;
+        self.repo_operation_status = Some("Loading working-tree changes…".to_string());
+        self.selected_diff = None;
+        self.commit_preview = None;
+        self.pull_preview = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                GitManagerService::repository_changes(repo_path)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.repo_changes_loading = false;
+                match result {
+                    Ok(changes) => {
+                        this.repo_changes = changes;
+                        this.repo_changes_error = None;
+                        this.repo_operation_status = None;
+                    }
+                    Err(error) => {
+                        this.repo_changes_error = Some(error.clone());
+                        this.repo_operation_status = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn run_repository_change<F>(
+        &mut self,
+        repo_path: String,
+        status: &'static str,
+        action: F,
+        cx: &mut Context<Self>,
+    )
+    where
+        F: FnOnce() -> Result<Vec<WorktreeChange>, String> + Send + 'static,
+    {
+        self.loaded_repo_path = Some(repo_path);
+        self.repo_changes_loading = true;
+        self.repo_changes_error = None;
+        self.repo_operation_status = Some(status.to_string());
+        self.selected_diff = None;
+        self.commit_preview = None;
+        self.pull_preview = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { action() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.repo_changes_loading = false;
+                match result {
+                    Ok(changes) => {
+                        this.repo_changes = changes;
+                        this.repo_changes_error = None;
+                        this.repo_operation_status = Some("Working tree updated".to_string());
+                    }
+                    Err(error) => {
+                        this.repo_changes_error = Some(error.clone());
+                        this.repo_operation_status = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn stage_repository_file(&mut self, repo_path: String, relative_path: String, cx: &mut Context<Self>) {
+        let action_path = repo_path.clone();
+        self.run_repository_change(repo_path, "Staging selected file…", move || {
+            GitManagerService::stage_repository_paths(action_path, vec![relative_path])
+        }, cx);
+    }
+
+    fn unstage_repository_file(&mut self, repo_path: String, relative_path: String, cx: &mut Context<Self>) {
+        let action_path = repo_path.clone();
+        self.run_repository_change(repo_path, "Unstaging selected file…", move || {
+            GitManagerService::unstage_repository_paths(action_path, vec![relative_path])
+        }, cx);
+    }
+
+    fn load_repository_diff(
+        &mut self,
+        repo_path: String,
+        relative_path: String,
+        staged: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.repo_operation_status = Some("Loading file diff…".to_string());
+        self.selected_diff = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let request_path = repo_path.clone();
+            let request_file = relative_path.clone();
+            let result = cx.background_spawn(async move {
+                GitManagerService::read_repository_diff(request_path, request_file, staged)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(diff) => {
+                        this.selected_diff = Some((relative_path, staged, diff));
+                        this.repo_operation_status = None;
+                    }
+                    Err(error) => this.repo_operation_status = Some(error),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn preview_repository_commit(&mut self, repo_path: String, cx: &mut Context<Self>) {
+        self.repo_operation_status = Some("Building a commit preview…".to_string());
+        self.commit_preview = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                GitManagerService::preview_repository_commit(repo_path)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(preview) => {
+                        this.repo_changes = preview.changes.clone();
+                        this.commit_preview = Some(preview);
+                        this.repo_operation_status = None;
+                    }
+                    Err(error) => this.repo_operation_status = Some(error),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn create_repository_commit(&mut self, repo_path: String, cx: &mut Context<Self>) {
+        let message = self.commit_message.read(cx).value().trim().to_string();
+        if message.is_empty() {
+            self.repo_operation_status = Some("Enter a commit message first.".to_string());
+            cx.notify();
+            return;
+        }
+        let Some(preview) = self.commit_preview.clone() else {
+            self.repo_operation_status = Some("Preview the staged index before committing.".to_string());
+            cx.notify();
+            return;
+        };
+        let expected_index_tree = preview.index_tree;
+        self.repo_changes_loading = true;
+        self.repo_operation_status = Some("Creating commit…".to_string());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                GitManagerService::create_repository_commit(repo_path, message, expected_index_tree)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.repo_changes_loading = false;
+                match result {
+                    Ok((oid, changes)) => {
+                        this.repo_changes = changes;
+                        this.commit_preview = None;
+                        this.selected_diff = None;
+                        this.repo_changes_error = None;
+                        this.repo_operation_status = Some(format!("Created commit {}", oid.chars().take(12).collect::<String>()));
+                    }
+                    Err(error) => this.repo_operation_status = Some(error),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn preview_repository_pull(&mut self, repo_path: String, cx: &mut Context<Self>) {
+        self.repo_operation_status = Some("Checking remote and local pull state…".to_string());
+        self.pull_preview = None;
+        self.pull_preview_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                GitManagerService::preview_repository_pull(repo_path)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(preview) => {
+                        this.pull_preview = Some(preview);
+                        this.pull_preview_error = None;
+                        this.repo_operation_status = None;
+                    }
+                    Err(error) => {
+                        this.pull_preview_error = Some(error.clone());
+                        this.repo_operation_status = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     fn undo_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
