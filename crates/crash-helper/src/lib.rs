@@ -5455,6 +5455,42 @@ mod tests {
     }
 
     #[test]
+    fn persistent_service_session_echoes_request_ids_and_authenticates_requests() {
+        let persistence_path = std::env::temp_dir()
+            .join(format!("gitmanager-session-test-{}.json", Uuid::new_v4()));
+        let state = ServiceState::load(persistence_path.clone());
+        let scan_requested = std::sync::atomic::AtomicBool::new(false);
+        let remote_check_requested = std::sync::atomic::AtomicBool::new(false);
+        let remote_check_running = std::sync::atomic::AtomicBool::new(false);
+        let indexing = std::sync::atomic::AtomicBool::new(false);
+        let request = super::ServiceSessionRequest {
+            request_id: 73,
+            request: ServiceRequest {
+                token: "session-auth-token".to_string(),
+                command: ServiceCommand::Status,
+            },
+        };
+        let frame = serde_json::to_vec(&request).expect("encode persistent session request");
+        let (response, shutdown) = super::dispatch_service_session_frame(
+            Ok(frame),
+            "session-auth-token",
+            &state,
+            &scan_requested,
+            &remote_check_requested,
+            &remote_check_running,
+            &indexing,
+        );
+        assert!(!shutdown);
+        let response: super::ServiceSessionResponse = serde_json::from_slice(
+            &response.expect("persistent session response frame")
+        ).expect("decode persistent session response");
+        assert_eq!(response.request_id, 73);
+        assert!(response.response.ok);
+        assert_eq!(response.response.status.process_id, std::process::id());
+        let _ = fs::remove_file(persistence_path);
+    }
+
+    #[test]
     fn service_ipc_frames_round_trip_with_a_bounded_length_prefix() {
         let payload = br#"{"token":"abc","command":{"action":"status"}}"#;
         let mut encoded = Vec::new();
