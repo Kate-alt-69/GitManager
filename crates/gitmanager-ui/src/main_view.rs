@@ -319,7 +319,7 @@ impl MainView {
 
         let detail_filter = self.repository_filter.read(cx).value().to_string().to_lowercase();
         let detail = store.snapshot.as_ref().and_then(|snapshot| {
-            let matches_filter = |repo: &&gitmanager_core::repository_index::IndexedRepositorySummaryItem| {
+            let matches_filter = |repo| {
                 detail_filter.is_empty()
                     || repo.name.to_lowercase().contains(&detail_filter)
                     || repo.path.to_lowercase().contains(&detail_filter)
