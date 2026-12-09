@@ -3915,7 +3915,7 @@ fn process_executable_matches(process_id: u32, expected: &Path) -> Result<bool, 
     {
         let actual = fs::read_link(format!("/proc/{process_id}/exe"))
             .map_err(|error| format!("Could not inspect UI process {process_id}: {error}"))?;
-        let actual = fs::canonicalize(actual).unwrap_or_else(|_| actual);
+        let actual = fs::canonicalize(&actual).unwrap_or(actual);
         let expected = fs::canonicalize(expected).unwrap_or_else(|_| expected.to_path_buf());
         return Ok(actual == expected);
     }
@@ -3934,7 +3934,7 @@ fn process_executable_matches(process_id: u32, expected: &Path) -> Result<bool, 
             return Err(format!("Could not inspect UI process {process_id} executable path."));
         }
         let actual = PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..length as usize]));
-        let actual = fs::canonicalize(actual).unwrap_or_else(|_| actual);
+        let actual = fs::canonicalize(&actual).unwrap_or(actual);
         let expected = fs::canonicalize(expected).unwrap_or_else(|_| expected.to_path_buf());
         return Ok(actual == expected);
     }
