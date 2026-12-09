@@ -9,16 +9,19 @@ Mini is not another Git client and is not a second executable. Main can open Min
 
 ## State and service boundary
 
-Both windows observe one GPUI application-level `WorkspaceStore`, so a completed action in either surface updates the other. Both use the same `service::GitManagerService` client. It talks to the existing authenticated `gitmanager.service` IPC protocol through `crash-helper`. A workspace refresh is one request containing repositories, TaskManager, notifications, preferences, account metadata, and service status; mutations use commands on that same protocol. It does not create a second socket, task queue, or repository engine.
+Both windows observe one GPUI application-level `WorkspaceStore`, so a completed action in either surface updates the other. Both use the same process-wide `service::GitManagerService` client and its single persistent authenticated IPC connection. Frames carry monotonically increasing request IDs; the client serializes writes and verifies the matching response ID. Main and Mini therefore share the same service session rather than opening separate pipes. If the service restarts, the endpoint token changes and the next request establishes a fresh session. A request whose response is lost is not replayed automatically because it may already have changed repository state.
+
+The service is launched with `gitmanager.service --ipc -connect=<pid>-<build-time-SHA>-<path-to-main-binary>`. The service validates the build identity and asks the OS for the process image path before accepting that startup identity. If the UI has already exited when the supervisor later restarts the service, it starts IPC mode without a stale `-connect` target; the next UI launch writes a fresh identity for future restarts.
 
 The service remains authoritative for:
 
 - indexed local repositories;
+- repository working-tree changes, staged/unstaged diffs, staging, commit previews, and guarded fast-forward pull previews;
 - TaskManager queues, progress, cancellation, pause/resume, and reversible history;
 - notification history;
 - application preferences and saved account metadata.
 
-The GPUI views own only transient presentation state such as the selected page, selected repository, and currently open Mini window. They do not run Git commands directly.
+The GPUI views own only transient presentation state such as the selected page, selected repository, open file diff, and commit/pull previews. Git mutations and all repository reads still execute in `gitmanager.service`; the UI does not run Git commands directly.
 
 ## Development
 
