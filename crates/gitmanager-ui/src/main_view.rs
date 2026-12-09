@@ -327,10 +327,40 @@ impl MainView {
                 .child(div().text_sm().child("Repository details and Git actions will appear here."))
         };
 
+        let overview = if let Some(snapshot) = &store.snapshot {
+            let repository_count = snapshot.repositories.repositories.len();
+            let dirty_count = snapshot.repositories.repositories.iter()
+                .filter(|repository| repository.dirty_files_count > 0)
+                .count();
+            h_flex()
+                .gap_2()
+                .child(
+                    div().flex_1().p_3().border_1().border_color(cx.theme().border)
+                        .v_flex().gap_1()
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Repositories"))
+                        .child(div().text_lg().font_semibold().child(repository_count.to_string()))
+                )
+                .child(
+                    div().flex_1().p_3().border_1().border_color(cx.theme().border)
+                        .v_flex().gap_1()
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("With local changes"))
+                        .child(div().text_lg().font_semibold().child(dirty_count.to_string()))
+                )
+                .child(
+                    div().flex_1().p_3().border_1().border_color(cx.theme().border)
+                        .v_flex().gap_1()
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Running / queued"))
+                        .child(div().text_lg().font_semibold().child(format!("{} / {}", snapshot.tasks.total_running, snapshot.tasks.total_queued)))
+                )
+        } else {
+            div().child("Workspace summary unavailable")
+        };
+
         div()
             .v_flex()
             .gap_4()
             .child(self.render_heading())
+            .child(overview)
             .child(
                 h_flex()
                     .gap_2()
