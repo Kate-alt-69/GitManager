@@ -237,6 +237,11 @@ impl MainView {
     where
         F: FnOnce() -> Result<Vec<WorktreeChange>, String> + Send + 'static,
     {
+        if self.repo_changes_loading {
+            self.repo_operation_status = Some("Another repository operation is already running.".to_string());
+            cx.notify();
+            return;
+        }
         self.loaded_repo_path = Some(repo_path);
         self.repo_changes_loading = true;
         self.repo_changes_error = None;
@@ -255,6 +260,8 @@ impl MainView {
                         this.repo_changes = changes;
                         this.repo_changes_error = None;
                         this.repo_operation_status = Some("Working tree updated".to_string());
+                        let workspace = this.workspace.clone();
+                        workspace.update(cx, |store, cx| store.refresh(cx));
                     }
                     Err(error) => {
                         this.repo_changes_error = Some(error.clone());
@@ -360,6 +367,8 @@ impl MainView {
                         this.selected_diff = None;
                         this.repo_changes_error = None;
                         this.repo_operation_status = Some(format!("Created commit {}", oid.chars().take(12).collect::<String>()));
+                        let workspace = this.workspace.clone();
+                        workspace.update(cx, |store, cx| store.refresh(cx));
                     }
                     Err(error) => this.repo_operation_status = Some(error),
                 }
@@ -407,6 +416,8 @@ impl MainView {
                         } else {
                             pull.message
                         });
+                        let workspace = this.workspace.clone();
+                        workspace.update(cx, |store, cx| store.refresh(cx));
                     }
                     Err(error) => {
                         this.repo_operation_status = Some(error.clone());
