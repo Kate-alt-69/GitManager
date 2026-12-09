@@ -833,15 +833,11 @@ impl MainView {
             if has_remote {
                 let fetch_name = repo_name.clone();
                 let fetch_path = disk_path.clone();
-                let pull_name = repo_name.clone();
-                let pull_path = disk_path.clone();
-                actions = actions
-                    .child(Button::new("repository-fetch").label("Fetch").on_click(cx.listener(move |this, _, _, cx| {
+                actions = actions.child(
+                    Button::new("repository-fetch").label("Fetch").on_click(cx.listener(move |this, _, _, cx| {
                         this.enqueue_repository_task(fetch_name.clone(), fetch_path.clone(), "fetch", cx);
-                    })))
-                    .child(Button::new("repository-pull").label("Queue pull").on_click(cx.listener(move |this, _, _, cx| {
-                        this.enqueue_repository_task(pull_name.clone(), pull_path.clone(), "pull", cx);
-                    })));
+                    })),
+                );
             }
             let workspace_panel = self.render_repository_workspace(disk_path.clone(), has_remote, cx);
             div()
