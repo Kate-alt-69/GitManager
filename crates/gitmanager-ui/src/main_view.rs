@@ -504,7 +504,7 @@ impl MainView {
         div().p_3().child("Waiting for service state")
     }
 
-    fn render_repository_workspace(&mut self, repo_path: String, cx: &mut Context<Self>) -> Div {
+    fn render_repository_workspace(&mut self, repo_path: String, has_remote: bool, cx: &mut Context<Self>) -> Div {
         let mut rows = v_flex().gap_2();
         let staged_count = self.repo_changes.iter().filter(|change| change.staged).count();
         for change in self.repo_changes.iter().take(100) {
@@ -635,23 +635,25 @@ impl MainView {
             );
         }
 
-        panel = panel
-            .child(div().font_medium().child("Pull preview"))
-            .child(Button::new("preview-repository-pull").label("Check pull changes").on_click(cx.listener(move |this, _, _, cx| {
-                this.preview_repository_pull(pull_path.clone(), cx);
-            })));
+        if has_remote {
+            panel = panel
+                .child(div().font_medium().child("Pull preview"))
+                .child(Button::new("preview-repository-pull").label("Check pull changes").on_click(cx.listener(move |this, _, _, cx| {
+                    this.preview_repository_pull(pull_path.clone(), cx);
+                })));
 
-        if let Some(preview) = &self.pull_preview {
-            panel = panel.child(
-                div().v_flex().gap_1().p_3().border_1().border_color(cx.theme().border)
-                    .child(div().font_medium().child(format!("{} → {}/{}", preview.branch, preview.remote_name, preview.remote_branch)))
-                    .child(format!("{} ahead · {} behind", preview.commits_ahead, preview.commits_behind))
-                    .child(format!("{} local change(s)", preview.changes.len()))
-                    .child(if preview.can_pull { "Pull can proceed with the reviewed repository state." } else { "Pull is blocked by the current repository state." }),
-            );
-        }
-        if let Some(error) = &self.pull_preview_error {
-            panel = panel.child(div().text_sm().child(error.clone()));
+            if let Some(preview) = &self.pull_preview {
+                panel = panel.child(
+                    div().v_flex().gap_1().p_3().border_1().border_color(cx.theme().border)
+                        .child(div().font_medium().child(format!("{} → {}/{}", preview.branch, preview.remote_name, preview.remote_branch)))
+                        .child(format!("{} ahead · {} behind", preview.commits_ahead, preview.commits_behind))
+                        .child(format!("{} local change(s)", preview.changes.len()))
+                        .child(if preview.can_pull { "Pull can proceed with the reviewed repository state." } else { "Pull is blocked by the current repository state." }),
+                );
+            }
+            if let Some(error) = &self.pull_preview_error {
+                panel = panel.child(div().text_sm().child(error.clone()));
+            }
         }
         if let Some(status) = &self.repo_operation_status {
             panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(status.clone()));
@@ -748,7 +750,7 @@ impl MainView {
                         this.enqueue_repository_task(pull_name.clone(), pull_path.clone(), "pull", cx);
                     })));
             }
-            let workspace_panel = self.render_repository_workspace(disk_path.clone(), cx);
+            let workspace_panel = self.render_repository_workspace(disk_path.clone(), has_remote, cx);
             div()
                 .v_flex()
                 .gap_3()
