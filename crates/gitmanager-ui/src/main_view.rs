@@ -421,6 +421,7 @@ impl MainView {
                     this.repo_changes = changes;
                     this.repo_changes_error = None;
                 }
+                this.pull_preview = None;
                 match pull {
                     Ok(pull) => {
                         this.pull_preview = None;
