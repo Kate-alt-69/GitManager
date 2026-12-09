@@ -552,6 +552,7 @@ impl Render for MainView {
             .flex_1()
             .min_w_0()
             .h_full()
+            .overflow_y_scroll()
             .p_6()
             .v_flex()
             .gap_3()
