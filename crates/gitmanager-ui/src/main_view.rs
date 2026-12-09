@@ -504,6 +504,162 @@ impl MainView {
         div().p_3().child("Waiting for service state")
     }
 
+    fn render_repository_workspace(&mut self, repo_path: String, cx: &mut Context<Self>) -> Div {
+        let mut rows = v_flex().gap_2();
+        let staged_count = self.repo_changes.iter().filter(|change| change.staged).count();
+        for change in self.repo_changes.iter().take(100) {
+            let relative_path = change.path.clone();
+            let mut row = h_flex()
+                .items_center()
+                .gap_2()
+                .p_2()
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .v_flex()
+                        .gap_1()
+                        .child(div().text_sm().font_medium().child(relative_path.clone()))
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                            .child(format!("Index: {} · Working tree: {}", change.index_status, change.worktree_status))),
+                );
+
+            if change.worktree_status != "Clean" {
+                let stage_repo = repo_path.clone();
+                let stage_file = relative_path.clone();
+                row = row.child(
+                    Button::new(("stage-file", relative_path.clone()))
+                        .label("Stage")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.stage_repository_file(stage_repo.clone(), stage_file.clone(), cx);
+                        })),
+                );
+            }
+            if change.staged {
+                let unstage_repo = repo_path.clone();
+                let unstage_file = relative_path.clone();
+                row = row.child(
+                    Button::new(("unstage-file", relative_path.clone()))
+                        .label("Unstage")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.unstage_repository_file(unstage_repo.clone(), unstage_file.clone(), cx);
+                        })),
+                );
+                let diff_repo = repo_path.clone();
+                let diff_file = relative_path.clone();
+                row = row.child(
+                    Button::new(("staged-diff", relative_path.clone()))
+                        .label("Staged diff")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.load_repository_diff(diff_repo.clone(), diff_file.clone(), true, cx);
+                        })),
+                );
+            }
+            if change.worktree_status != "Clean" {
+                let diff_repo = repo_path.clone();
+                let diff_file = relative_path.clone();
+                row = row.child(
+                    Button::new(("working-diff", relative_path.clone()))
+                        .label("Working diff")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.load_repository_diff(diff_repo.clone(), diff_file.clone(), false, cx);
+                        })),
+                );
+            }
+            rows = rows.child(row);
+        }
+
+        if self.repo_changes_loading {
+            rows = rows.child(div().text_sm().text_color(cx.theme().muted_foreground).child("Loading repository changes…"));
+        } else if let Some(error) = &self.repo_changes_error {
+            rows = rows.child(div().text_sm().child(error.clone()));
+        } else if self.repo_changes.is_empty() {
+            rows = rows.child(div().p_2().text_sm().child("Working tree clean."));
+        } else if self.repo_changes.len() > 100 {
+            rows = rows.child(div().text_xs().text_color(cx.theme().muted_foreground)
+                .child(format!("Showing 100 of {} changed files", self.repo_changes.len())));
+        }
+
+        let refresh_path = repo_path.clone();
+        let preview_path = repo_path.clone();
+        let commit_path = repo_path.clone();
+        let pull_path = repo_path.clone();
+        let mut panel = div()
+            .v_flex()
+            .gap_3()
+            .child(div().font_medium().child(format!("Working tree · {} staged", staged_count)))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(Button::new("refresh-repository-changes").label("Refresh files").on_click(cx.listener(move |this, _, _, cx| {
+                        this.loaded_repo_path = None;
+                        this.load_repository_changes(refresh_path.clone(), cx);
+                    })))
+                    .child(Button::new("preview-repository-commit").label("Preview commit").on_click(cx.listener(move |this, _, _, cx| {
+                        this.preview_repository_commit(preview_path.clone(), cx);
+                    }))),
+            )
+            .child(rows)
+            .child(div().font_medium().child("Commit"))
+            .child(Input::new(&self.commit_message))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(Button::new("create-repository-commit").label("Commit staged files").on_click(cx.listener(move |this, _, _, cx| {
+                        this.create_repository_commit(commit_path.clone(), cx);
+                    }))),
+            );
+
+        if let Some(preview) = &self.commit_preview {
+            let preview_staged = preview.changes.iter().filter(|change| change.staged).count();
+            let tree = preview.index_tree.chars().take(12).collect::<String>();
+            panel = panel.child(
+                div().p_2().border_1().border_color(cx.theme().border)
+                    .text_sm()
+                    .child(format!("Commit preview · {preview_staged} staged file(s) · index {tree}")),
+            );
+        }
+
+        if let Some((file, staged, diff)) = &self.selected_diff {
+            panel = panel.child(
+                div()
+                    .v_flex()
+                    .gap_2()
+                    .p_3()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(div().font_medium().child(format!("{} diff · {}", if *staged { "Staged" } else { "Working tree" }, file)))
+                    .child(div().text_sm().child(diff.clone())),
+            );
+        }
+
+        panel = panel
+            .child(div().font_medium().child("Pull preview"))
+            .child(Button::new("preview-repository-pull").label("Check pull changes").on_click(cx.listener(move |this, _, _, cx| {
+                this.preview_repository_pull(pull_path.clone(), cx);
+            })));
+
+        if let Some(preview) = &self.pull_preview {
+            panel = panel.child(
+                div().v_flex().gap_1().p_3().border_1().border_color(cx.theme().border)
+                    .child(div().font_medium().child(format!("{} → {}/{}", preview.branch, preview.remote_name, preview.remote_branch)))
+                    .child(format!("{} ahead · {} behind", preview.commits_ahead, preview.commits_behind))
+                    .child(format!("{} local change(s)", preview.changes.len()))
+                    .child(if preview.can_pull { "Pull can proceed with the reviewed repository state." } else { "Pull is blocked by the current repository state." }),
+            );
+        }
+        if let Some(error) = &self.pull_preview_error {
+            panel = panel.child(div().text_sm().child(error.clone()));
+        }
+        if let Some(status) = &self.repo_operation_status {
+            panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(status.clone()));
+        }
+
+        panel
+    }
+
     fn render_repositories(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
         let mut list = v_flex().gap_2();
         let filter = self.repository_filter.read(cx).value().to_string().to_lowercase();
