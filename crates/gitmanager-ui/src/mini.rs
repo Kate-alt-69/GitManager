@@ -109,7 +109,6 @@ impl MiniSurface {
                         cx.update_global::<WorkspaceStore, _>(|store, _| {
                             if store.revision == revision {
                                 store.loading = false;
-                                store.error = Some(error);
                                 store.revision = store.revision.wrapping_add(1);
                             }
                         });
