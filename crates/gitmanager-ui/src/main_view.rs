@@ -65,7 +65,17 @@ pub struct MainView {
 impl MainView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
-        let observer = cx.observe(&workspace, |_, _, cx| cx.notify());
+        let observer = cx.observe(&workspace, |this, store, cx| {
+            if this.loaded_repo_path.is_none() {
+                if let Some(path) = store.snapshot.as_ref()
+                    .and_then(|snapshot| snapshot.repositories.repositories.first())
+                    .map(|repository| repository.path.clone())
+                {
+                    this.load_repository_changes(path, cx);
+                }
+            }
+            cx.notify();
+        });
         let repository_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter repositories by name or path"));
         let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message (max 200 characters)"));
         let filter_subscription = cx.subscribe_in(&repository_filter, window, |_, _, event: &InputEvent, _, cx| {
@@ -494,7 +504,7 @@ impl MainView {
         div().p_3().child("Waiting for service state")
     }
 
-    fn render_repositories(&self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
+    fn render_repositories(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
         let mut list = v_flex().gap_2();
         let filter = self.repository_filter.read(cx).value().to_string().to_lowercase();
         if let Some(snapshot) = &store.snapshot {
@@ -517,6 +527,7 @@ impl MainView {
                         .selected(selected)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected_repo_id = Some(id.clone());
+                            this.load_repository_changes(repository.path.clone(), cx);
                             cx.notify();
                         })),
                 );
@@ -556,6 +567,11 @@ impl MainView {
                         || repo.path.to_lowercase().contains(&detail_filter)
                 }))
         });
+        if let Some(path) = detail.map(|repository| repository.path.clone()) {
+            if self.loaded_repo_path.as_deref() != Some(path.as_str()) {
+                self.load_repository_changes(path, cx);
+            }
+        }
 
         let detail_view = if let Some(repository) = detail {
             let repo_name = repository.name.clone();
