@@ -1,6 +1,5 @@
 mod actions_cli;
 mod provider_extras;
-mod task_manager;
 mod process_utils;
 pub use gitmanager_core::notification_center;
 pub use gitmanager_core::{AppPreferences, RepositoryPreferences};
@@ -291,6 +290,56 @@ fn remove_flatpak_gitm_cli() -> Result<(), String> {
     }
     fs::remove_file(&path)
         .map_err(|error| format!("Could not remove {}: {error}", path.display()))
+}
+
+#[tauri::command]
+async fn get_task_manager_snapshot() -> Result<crash_helper::TaskManagerSnapshot, String> {
+    let data = tokio::task::spawn_blocking(crash_helper::service_get_task_manager_snapshot)
+        .await.map_err(|error| format!("TaskManager snapshot request failed: {error}"))??;
+    serde_json::from_value(data).map_err(|error| format!("Service returned an invalid TaskManager snapshot: {error}"))
+}
+
+#[tauri::command]
+async fn enqueue_repo_task(request: crash_helper::EnqueueTaskRequest) -> Result<u64, String> {
+    let payload = serde_json::to_value(request).map_err(|error| format!("Could not encode TaskManager request: {error}"))?;
+    let data = tokio::task::spawn_blocking(move || crash_helper::service_enqueue_repo_task(payload))
+        .await.map_err(|error| format!("TaskManager enqueue request failed: {error}"))??;
+    serde_json::from_value(data).map_err(|error| format!("Service returned an invalid TaskManager task ID: {error}"))
+}
+
+#[tauri::command]
+async fn cancel_repo_task(task_id: u64) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || crash_helper::service_cancel_repo_task(task_id))
+        .await.map_err(|error| format!("TaskManager cancel request failed: {error}"))??;
+    Ok(())
+}
+
+#[tauri::command]
+async fn reorder_repo_task(repo_key: String, task_id: u64) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || crash_helper::service_reorder_repo_task(repo_key, task_id))
+        .await.map_err(|error| format!("TaskManager reorder request failed: {error}"))??;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_task_queue_paused(paused: bool) -> Result<bool, String> {
+    let data = tokio::task::spawn_blocking(move || crash_helper::service_set_task_queue_paused(paused))
+        .await.map_err(|error| format!("TaskManager queue request failed: {error}"))??;
+    serde_json::from_value(data).map_err(|error| format!("Service returned an invalid queue state: {error}"))
+}
+
+#[tauri::command]
+async fn revert_history_task(task_id: u64) -> Result<String, String> {
+    let data = tokio::task::spawn_blocking(move || crash_helper::service_revert_history_task(task_id))
+        .await.map_err(|error| format!("TaskManager undo request failed: {error}"))??;
+    serde_json::from_value(data).map_err(|error| format!("Service returned an invalid undo result: {error}"))
+}
+
+#[tauri::command]
+async fn redo_history_task(task_id: u64) -> Result<String, String> {
+    let data = tokio::task::spawn_blocking(move || crash_helper::service_redo_history_task(task_id))
+        .await.map_err(|error| format!("TaskManager redo request failed: {error}"))??;
+    serde_json::from_value(data).map_err(|error| format!("Service returned an invalid redo result: {error}"))
 }
 
 fn scan_roots_match(left: &str, right: &str) -> bool {
@@ -2298,13 +2347,13 @@ pub fn run() {
             provider_extras::list_ci_variables,
             provider_extras::set_ci_variable,
             provider_extras::get_branch_protection_status,
-            task_manager::get_task_manager_snapshot,
-            task_manager::enqueue_repo_task,
-            task_manager::cancel_repo_task,
-            task_manager::reorder_repo_task,
-            task_manager::set_task_queue_paused,
-            task_manager::revert_history_task,
-            task_manager::redo_history_task,
+            get_task_manager_snapshot,
+            enqueue_repo_task,
+            cancel_repo_task,
+            reorder_repo_task,
+            set_task_queue_paused,
+            revert_history_task,
+            redo_history_task,
             set_repository_commit_clean
         ])
         .run(tauri::generate_context!())

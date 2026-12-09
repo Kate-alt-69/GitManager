@@ -37,6 +37,12 @@ use uuid::Uuid;
 mod windows_process;
 #[cfg(feature = "provider-sync")]
 mod provider_sync;
+#[cfg(feature = "task-manager")]
+mod process_utils;
+#[cfg(feature = "task-manager")]
+mod task_manager;
+#[cfg(feature = "task-manager")]
+pub use task_manager::{EnqueueTaskRequest, TaskManagerSnapshot};
 
 #[cfg(windows)]
 type ProcessContainment = windows_process::ProcessContainment;
@@ -58,9 +64,9 @@ const UI_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 const UI_RECOVERY_GRACE: Duration = Duration::from_secs(15);
 const SUPERVISOR_POLL: Duration = Duration::from_millis(400);
 const MAX_MESSAGE_BYTES: u64 = 8 * 1024 * 1024;
-pub const SERVICE_PROTOCOL_VERSION: u32 = 4;
+pub const SERVICE_PROTOCOL_VERSION: u32 = 5;
 const MAX_CONCURRENT_SERVICE_REQUESTS: usize = 32;
-pub const SERVICE_GENERATION: u32 = 5;
+pub const SERVICE_GENERATION: u32 = 6;
 
 // Set only by this process's Status probe. On Windows, the kernel-reported
 // named-pipe server PID remains available even if the peer closes before
@@ -615,6 +621,20 @@ enum ServiceCommand {
     #[serde(rename = "detect_github_identity")]
     DetectGitHubIdentity,
     ConnectGitAccount { payload: serde_json::Value },
+    #[cfg(feature = "task-manager")]
+    GetTaskManagerSnapshot,
+    #[cfg(feature = "task-manager")]
+    EnqueueRepoTask { payload: serde_json::Value },
+    #[cfg(feature = "task-manager")]
+    CancelRepoTask { task_id: u64 },
+    #[cfg(feature = "task-manager")]
+    ReorderRepoTask { repo_key: String, task_id: u64 },
+    #[cfg(feature = "task-manager")]
+    SetTaskQueuePaused { paused: bool },
+    #[cfg(feature = "task-manager")]
+    RevertHistoryTask { task_id: u64 },
+    #[cfg(feature = "task-manager")]
+    RedoHistoryTask { task_id: u64 },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1981,6 +2001,21 @@ pub fn with_repository_archive_lock<T>(
     operation()
 }
 
+#[cfg(feature = "task-manager")]
+fn task_manager_response<T: Serialize>(
+    state: &ServiceState,
+    result: Result<T, String>,
+    label: &str,
+) -> ServiceResponse {
+    match result {
+        Ok(value) => match serde_json::to_value(value) {
+            Ok(data) => ServiceResponse { ok: true, status: state.status(label), error: None, data: Some(data) },
+            Err(error) => ServiceResponse { ok: false, status: state.status("TaskManager response serialization failed"), error: Some(format!("Could not encode TaskManager response: {error}")), data: None },
+        },
+        Err(error) => ServiceResponse { ok: false, status: state.status(label), error: Some(error), data: None },
+    }
+}
+
 /// Executes an authenticated IPC request frame and returns `(response_bytes, shutdown_after_response)`.
 /// Shared by both the Windows Tokio overlapped pipe handler and the Unix socket handler.
 fn dispatch_service_request_frame(
@@ -2219,6 +2254,30 @@ fn dispatch_service_request_frame(
                     sync_archive_cloud_storage(state, archive_root),
                 ServiceCommand::DetectGitHubIdentity => detect_github_identity(state),
                 ServiceCommand::ConnectGitAccount { payload } => connect_git_account(state, payload),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::GetTaskManagerSnapshot =>
+                    task_manager_response(state, task_manager::get_task_manager_snapshot(), "TaskManager snapshot loaded"),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::EnqueueRepoTask { payload } => {
+                    let request = serde_json::from_value(payload)
+                        .map_err(|error| format!("Invalid TaskManager enqueue request: {error}"));
+                    task_manager_response(state, request.and_then(task_manager::enqueue_repo_task), "Task queued")
+                }
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::CancelRepoTask { task_id } =>
+                    task_manager_response(state, task_manager::cancel_repo_task(task_id), "Task cancellation processed"),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::ReorderRepoTask { repo_key, task_id } =>
+                    task_manager_response(state, task_manager::reorder_repo_task(repo_key, task_id), "Task queue reordered"),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::SetTaskQueuePaused { paused } =>
+                    task_manager_response(state, task_manager::set_task_queue_paused(paused), "Task queue state updated"),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::RevertHistoryTask { task_id } =>
+                    task_manager_response(state, task_manager::revert_history_task(task_id), "Task history reverted"),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::RedoHistoryTask { task_id } =>
+                    task_manager_response(state, task_manager::redo_history_task(task_id), "Task history restored"),
             },
             Ok(_) => ServiceResponse {
                 ok: false,
@@ -3362,6 +3421,35 @@ fn open_core_service_log_streams() -> Result<(Stdio, Stdio), String> {
 
 /// Reads the PID recorded by the process that acquired the exclusive service lock.
 /// A stale value is ignored whenever the kernel lock is not currently held.
+#[cfg(feature = "task-manager")]
+pub fn service_get_task_manager_snapshot() -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::GetTaskManagerSnapshot, "TaskManager snapshot")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_enqueue_repo_task(payload: serde_json::Value) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::EnqueueRepoTask { payload }, "queued TaskManager task")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_cancel_repo_task(task_id: u64) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::CancelRepoTask { task_id }, "TaskManager cancellation result")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_reorder_repo_task(repo_key: String, task_id: u64) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::ReorderRepoTask { repo_key, task_id }, "TaskManager reorder result")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_set_task_queue_paused(paused: bool) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::SetTaskQueuePaused { paused }, "TaskManager queue state")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_revert_history_task(task_id: u64) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::RevertHistoryTask { task_id }, "TaskManager undo result")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_redo_history_task(task_id: u64) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::RedoHistoryTask { task_id }, "TaskManager redo result")
+}
+
 pub fn service_control_lock_owner_pid() -> Option<u32> {
     let path = gitmanager_data_dir().ok()?.join(LOCK_FILE);
     let mut value = String::new();

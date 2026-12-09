@@ -98,7 +98,7 @@ pub struct TaskManagerSnapshot {
 	pub history: Vec<TaskHistoryEntry>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnqueueTaskRequest {
 	pub repo_name: String,
@@ -735,8 +735,7 @@ fn run_simple_git(
 }
 
 /// Returns the live snapshot of all per-repo task queues and reversible history.
-#[tauri::command]
-pub async fn get_task_manager_snapshot() -> Result<TaskManagerSnapshot, String> {
+pub fn get_task_manager_snapshot() -> Result<TaskManagerSnapshot, String> {
 	let mgr = manager();
 	let paused = mgr.paused.load(Ordering::Relaxed);
 	let lanes = mgr.lanes.lock().unwrap_or_else(|p| p.into_inner());
@@ -777,8 +776,7 @@ pub async fn get_task_manager_snapshot() -> Result<TaskManagerSnapshot, String> 
 }
 
 /// Queues a Git task into the target repository's serialized disk-path lane.
-#[tauri::command]
-pub async fn enqueue_repo_task(request: EnqueueTaskRequest) -> Result<u64, String> {
+pub fn enqueue_repo_task(request: EnqueueTaskRequest) -> Result<u64, String> {
 	let kind = request.kind.trim().to_lowercase();
 	if !matches!(kind.as_str(), "clone" | "stage" | "commit" | "push" | "pull" | "fetch" | "stash_push" | "stash_pop") {
 		return Err(format!("Unsupported task kind '{kind}'."));
@@ -846,8 +844,7 @@ pub async fn enqueue_repo_task(request: EnqueueTaskRequest) -> Result<u64, Strin
 }
 
 /// Cancels a queued task by ID.
-#[tauri::command]
-pub async fn cancel_repo_task(task_id: u64) -> Result<(), String> {
+pub fn cancel_repo_task(task_id: u64) -> Result<(), String> {
 	let mgr = manager();
 	let mut lanes = mgr.lanes.lock().unwrap_or_else(|p| p.into_inner());
 	lanes.retain(|_, queue| {
@@ -858,8 +855,7 @@ pub async fn cancel_repo_task(task_id: u64) -> Result<(), String> {
 }
 
 /// Moves a queued task one slot earlier in its repository lane (never ahead of the running #1 task).
-#[tauri::command]
-pub async fn reorder_repo_task(repo_key: String, task_id: u64) -> Result<(), String> {
+pub fn reorder_repo_task(repo_key: String, task_id: u64) -> Result<(), String> {
 	let mgr = manager();
 	let mut lanes = mgr.lanes.lock().unwrap_or_else(|p| p.into_inner());
 	if let Some(queue) = lanes.get_mut(&repo_key) {
@@ -873,8 +869,7 @@ pub async fn reorder_repo_task(repo_key: String, task_id: u64) -> Result<(), Str
 }
 
 /// Pauses or resumes dispatching new tasks across all lanes.
-#[tauri::command]
-pub async fn set_task_queue_paused(paused: bool) -> Result<bool, String> {
+pub fn set_task_queue_paused(paused: bool) -> Result<bool, String> {
 	let mgr = manager();
 	mgr.paused.store(paused, Ordering::Relaxed);
 	if !paused {
@@ -890,9 +885,8 @@ pub async fn set_task_queue_paused(paused: bool) -> Result<bool, String> {
 }
 
 /// Reverts a completed task only when the exact Git state produced by that task is still present.
-#[tauri::command]
-pub async fn revert_history_task(task_id: u64) -> Result<String, String> {
-	tokio::task::spawn_blocking(move || {
+pub fn revert_history_task(task_id: u64) -> Result<String, String> {
+	{
 		let mgr = manager();
 		let entry = {
 			let history = mgr.history.lock().unwrap_or_else(|p| p.into_inner());
@@ -981,15 +975,12 @@ pub async fn revert_history_task(task_id: u64) -> Result<String, String> {
 			item.revert_note = note.clone();
 		}
 		Ok(format!("Reverted: {} — {}", entry.title, note))
-	})
-	.await
-	.map_err(|error| format!("Revert task failed: {error}"))?
+	}
 }
 
 /// Reapplies a reverted task only when the exact pre-task state is still present.
-#[tauri::command]
-pub async fn redo_history_task(task_id: u64) -> Result<String, String> {
-	tokio::task::spawn_blocking(move || {
+pub fn redo_history_task(task_id: u64) -> Result<String, String> {
+	{
 		let mgr = manager();
 		let entry = {
 			let history = mgr.history.lock().unwrap_or_else(|p| p.into_inner());
@@ -1077,9 +1068,7 @@ pub async fn redo_history_task(task_id: u64) -> Result<String, String> {
 			item.revert_note = note.clone();
 		}
 		Ok(format!("Restored forward: {} — {}", entry.title, note))
-	})
-	.await
-	.map_err(|error| format!("Redo task failed: {error}"))?
+	}
 }
 
 #[cfg(test)]
