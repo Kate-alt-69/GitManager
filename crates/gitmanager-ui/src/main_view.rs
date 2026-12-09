@@ -319,14 +319,18 @@ impl MainView {
 
         let detail_filter = self.repository_filter.read(cx).value().to_string().to_lowercase();
         let detail = store.snapshot.as_ref().and_then(|snapshot| {
-            let matches_filter = |repo| {
-                detail_filter.is_empty()
-                    || repo.name.to_lowercase().contains(&detail_filter)
-                    || repo.path.to_lowercase().contains(&detail_filter)
-            };
             snapshot.repositories.repositories.iter()
-                .find(|repo| self.selected_repo_id.as_deref() == Some(repo.id.as_str()) && matches_filter(repo))
-                .or_else(|| snapshot.repositories.repositories.iter().find(matches_filter))
+                .find(|repo| {
+                    self.selected_repo_id.as_deref() == Some(repo.id.as_str())
+                        && (detail_filter.is_empty()
+                            || repo.name.to_lowercase().contains(&detail_filter)
+                            || repo.path.to_lowercase().contains(&detail_filter))
+                })
+                .or_else(|| snapshot.repositories.repositories.iter().find(|repo| {
+                    detail_filter.is_empty()
+                        || repo.name.to_lowercase().contains(&detail_filter)
+                        || repo.path.to_lowercase().contains(&detail_filter)
+                }))
         });
 
         let detail_view = if let Some(repository) = detail {
