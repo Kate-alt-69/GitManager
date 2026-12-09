@@ -152,9 +152,14 @@ pub(super) fn process_image_path_matches(
         return Ok(false);
     }
     let process = OwnedHandle::new(
-        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) },
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, process_id) },
         "OpenProcess for GitManager UI identity",
     )?;
+    match unsafe { WaitForSingleObject(process.0, 0) } {
+        WAIT_TIMEOUT => {}
+        WAIT_OBJECT_0 => return Ok(false),
+        _ => return Err(last_error("WaitForSingleObject for GitManager UI identity")),
+    }
     let mut image_buffer = vec![0u16; 32_768];
     let mut image_length = image_buffer.len() as Dword;
     if unsafe {
