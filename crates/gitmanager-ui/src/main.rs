@@ -169,9 +169,6 @@ fn setting_row(title: &'static str, description: &'static str) -> Div {
         .v_flex()
         .gap_1()
         .p_3()
-        .border_1()
-        .border_color(gpui_kit::component::theme::ThemeColor::default().border)
-        .rounded(px(6.))
         .child(div().font_medium().child(title))
         .child(div().text_sm().child(description))
 }
