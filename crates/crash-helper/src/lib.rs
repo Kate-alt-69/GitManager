@@ -3506,7 +3506,12 @@ pub fn launch_supervisor(current_exe: &Path, args: &[std::ffi::OsString]) -> Res
     };
 
     let mut command = Command::new(helper);
-    command.arg("--supervise").arg(current_exe).arg("--").args(args);
+    command
+        .arg("--supervise")
+        .arg(current_exe)
+        .arg("--")
+        .args(args)
+        .env("GITMANAGER_UI_BUILD_SHA", SERVICE_BUILD_SHA);
     configure_detached_command(&mut command);
     let mut helper_process = command.spawn()
         .map_err(|error| format!("Could not start crash_helper: {error}"))?;
@@ -3851,11 +3856,18 @@ fn write_ui_connection_identity(application: &Path, process_id: u32) -> Result<(
     if process_id <= 1 {
         return Err("Refusing to publish an invalid GitManager UI process ID.".to_string());
     }
+    let ui_build_sha = std::env::var("GITMANAGER_UI_BUILD_SHA")
+        .unwrap_or_else(|_| SERVICE_BUILD_SHA.to_string());
+    if ui_build_sha != SERVICE_BUILD_SHA {
+        return Err(format!(
+            "crash_helper build identity mismatch (UI {ui_build_sha}, helper {SERVICE_BUILD_SHA}); rebuild the sidecars together."
+        ));
+    }
     let application_path = fs::canonicalize(application)
         .map_err(|error| format!("Could not resolve the main GitManager binary path: {error}"))?;
     let identity = UiConnectionIdentity {
         process_id,
-        build_sha: SERVICE_BUILD_SHA.to_string(),
+        build_sha: ui_build_sha,
         application_path: application_path.to_string_lossy().into_owned(),
     };
     let path = ui_connection_identity_path()?;
