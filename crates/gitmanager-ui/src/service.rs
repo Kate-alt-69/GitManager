@@ -273,6 +273,28 @@ impl GitManagerService {
             "repository pull preview",
         )
     }
+
+    pub fn prepare_repository_pull(
+        repo_path: String,
+        preview: gitmanager_core::models::PullPreview,
+        mode: String,
+    ) -> Result<gitmanager_core::models::PullExecutionResult, String> {
+        let stage_paths = Vec::new();
+        let commit_message = String::new();
+        decode(
+            crash_helper::service_prepare_and_pull_repository_update(
+                repo_path,
+                preview.branch,
+                preview.local_oid,
+                preview.remote_oid,
+                preview.status_token,
+                mode,
+                stage_paths,
+                commit_message,
+            )?,
+            "repository pull result",
+        )
+    }
 }
 
 fn decode_field<T: serde::de::DeserializeOwned>(
