@@ -364,6 +364,56 @@ impl MainView {
         }).detach();
     }
 
+    fn execute_repository_pull(&mut self, repo_path: String, cx: &mut Context<Self>) {
+        let Some(preview) = self.pull_preview.clone() else {
+            self.repo_operation_status = Some("Create a fresh pull preview before syncing.".to_string());
+            cx.notify();
+            return;
+        };
+        if !preview.can_pull {
+            self.repo_operation_status = Some("This branch is not a fast-forward pull candidate.".to_string());
+            cx.notify();
+            return;
+        }
+        let mode = if preview.changes.is_empty() { "none" } else { "stash" }.to_string();
+        self.repo_changes_loading = true;
+        self.repo_operation_status = Some(if mode == "stash" {
+            "Saving local changes to a stash, then pulling…".to_string()
+        } else {
+            "Applying fast-forward pull…".to_string()
+        });
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                let pull = GitManagerService::prepare_repository_pull(repo_path.clone(), preview, mode)?;
+                let changes = GitManagerService::repository_changes(repo_path)?;
+                Ok::<_, String>((pull, changes))
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.repo_changes_loading = false;
+                match result {
+                    Ok((pull, changes)) => {
+                        this.repo_changes = changes;
+                        this.pull_preview = None;
+                        this.pull_preview_error = None;
+                        this.repo_changes_error = None;
+                        this.repo_operation_status = Some(if pull.stash_created {
+                            format!("{} Local changes remain saved in your Git stash.", pull.message)
+                        } else {
+                            pull.message
+                        });
+                    }
+                    Err(error) => {
+                        this.repo_operation_status = Some(error.clone());
+                        this.pull_preview_error = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     fn preview_repository_pull(&mut self, repo_path: String, cx: &mut Context<Self>) {
         self.repo_operation_status = Some("Checking remote and local pull state…".to_string());
         self.pull_preview = None;
@@ -591,6 +641,7 @@ impl MainView {
         let preview_path = repo_path.clone();
         let commit_path = repo_path.clone();
         let pull_path = repo_path.clone();
+        let pull_action_path = repo_path.clone();
         let mut panel = div()
             .v_flex()
             .gap_3()
@@ -648,13 +699,25 @@ impl MainView {
                 })));
 
             if let Some(preview) = &self.pull_preview {
+                let can_pull = preview.can_pull;
+                let has_local_changes = !preview.changes.is_empty();
                 panel = panel.child(
                     div().v_flex().gap_1().p_3().border_1().border_color(cx.theme().border)
                         .child(div().font_medium().child(format!("{} → {}/{}", preview.branch, preview.remote_name, preview.remote_branch)))
                         .child(format!("{} ahead · {} behind", preview.commits_ahead, preview.commits_behind))
                         .child(format!("{} local change(s)", preview.changes.len()))
-                        .child(if preview.can_pull { "Pull can proceed with the reviewed repository state." } else { "Pull is blocked by the current repository state." }),
+                        .child(if can_pull { "Fast-forward pull is available." } else { "Pull is blocked by the current branch state." }),
                 );
+                if can_pull {
+                    let label = if has_local_changes { "Stash changes & pull" } else { "Pull fast-forward" };
+                    panel = panel.child(
+                        Button::new("execute-repository-pull")
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.execute_repository_pull(pull_action_path.clone(), cx);
+                            })),
+                    );
+                }
             }
             if let Some(error) = &self.pull_preview_error {
                 panel = panel.child(div().text_sm().child(error.clone()));
