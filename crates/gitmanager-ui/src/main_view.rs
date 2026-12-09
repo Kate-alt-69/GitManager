@@ -103,6 +103,11 @@ impl MainView {
         };
         if workspace.read(cx).snapshot.is_none() {
             view.refresh(cx);
+        } else if let Some(path) = workspace.read(cx).snapshot.as_ref()
+            .and_then(|snapshot| snapshot.repositories.repositories.first())
+            .map(|repository| repository.path.clone())
+        {
+            view.load_repository_changes(path, cx);
         }
         view
     }
