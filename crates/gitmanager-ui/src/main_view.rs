@@ -244,9 +244,10 @@ impl MainView {
     fn render_repositories(&self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
         let mut list = v_flex().gap_1();
         if let Some(snapshot) = &store.snapshot {
-            for repository in snapshot.repositories.repositories.iter().take(80) {
+            for (index, repository) in snapshot.repositories.repositories.iter().take(80).enumerate() {
                 let id = repository.id.clone();
-                let selected = self.selected_repo_id.as_deref() == Some(repository.id.as_str());
+                let selected = self.selected_repo_id.as_deref() == Some(repository.id.as_str())
+                    || (self.selected_repo_id.is_none() && index == 0);
                 let label = format!("{}   ·   {}", repository.name, repository.current_branch);
                 list = list.child(
                     Button::new(("repository", repository.id.clone()))
@@ -279,6 +280,12 @@ impl MainView {
         let detail = store.snapshot.as_ref().and_then(|snapshot| {
             snapshot.repositories.repositories.iter().find(|repo| {
                 self.selected_repo_id.as_deref() == Some(repo.id.as_str())
+            }).or_else(|| {
+                if self.selected_repo_id.is_none() {
+                    snapshot.repositories.repositories.first()
+                } else {
+                    None
+                }
             })
         });
 
