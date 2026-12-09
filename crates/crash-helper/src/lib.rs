@@ -52,6 +52,7 @@ struct ProcessContainment;
 
 const DATA_ROOT: &str = "kastrick's_software";
 const ENDPOINT_FILE: &str = "service-control.json";
+const UI_CONNECTION_FILE: &str = "service-ui.json";
 const SUSPENSION_FILE: &str = "service-suspension.json";
 const LOCK_FILE: &str = "service-control.lock";
 const SERVICE_SUPERVISOR_LOCK_FILE: &str = "service-supervisor.lock";
@@ -65,6 +66,7 @@ const UI_RECOVERY_GRACE: Duration = Duration::from_secs(15);
 const SUPERVISOR_POLL: Duration = Duration::from_millis(400);
 const MAX_MESSAGE_BYTES: u64 = 8 * 1024 * 1024;
 pub const SERVICE_PROTOCOL_VERSION: u32 = 7;
+pub const SERVICE_BUILD_SHA: &str = env!("GITMANAGER_BUILD_SHA");
 const MAX_CONCURRENT_SERVICE_REQUESTS: usize = 32;
 pub const SERVICE_GENERATION: u32 = 8;
 
@@ -3396,7 +3398,8 @@ pub fn report_service_start_failure(reason: &str) {
     );
 }
 
-fn launch_service_supervisor(helper: &Path, current_exe: &Path) -> Result<bool, String> {
+fn launch_service_supervisor(helper: &Path, current_exe: &Path, ui_process_id: u32) -> Result<bool, String> {
+    write_ui_connection_identity(current_exe, ui_process_id)?;
     let mut command = Command::new(helper);
     command
         .arg("--supervise-service")
@@ -3458,27 +3461,18 @@ pub fn launch_supervisor(current_exe: &Path, args: &[std::ffi::OsString]) -> Res
     }
 
     let helper = find_crash_helper(current_exe);
-    let service_supervisor_started = if let Some(helper_path) = helper.as_ref() {
-        match launch_service_supervisor(helper_path, current_exe) {
-            Ok(started) => started,
-            Err(error) if cfg!(debug_assertions) => {
-                eprintln!("GitManager service supervisor could not start: {error}");
-                false
-            }
-            Err(error) => return Err(error),
-        }
-    } else {
-        false
-    };
 
-    if service_supervisor_started {
-        std::env::set_var("GITMANAGER_SERVICE_SUPERVISOR", "1");
-    }
-
-    // Keep Visual Studio attached to the real WebView host. The independent
-    // service supervisor above remains active even when the UI watchdog is
-    // intentionally bypassed for debugger sessions.
+    // Keep Visual Studio attached to the real UI host in debugger sessions.
+    // The service monitor still runs out-of-process and receives this UI PID.
     if supervisor_should_bypass() {
+        if let Some(helper) = helper.as_ref() {
+            if let Err(error) = launch_service_supervisor(helper, current_exe, std::process::id()) {
+                if !cfg!(debug_assertions) {
+                    return Err(error);
+                }
+                eprintln!("GitManager service supervisor could not start: {error}");
+            }
+        }
         return Ok(false);
     }
 
@@ -3817,9 +3811,133 @@ fn core_service_ready() -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct UiConnectionIdentity {
+    process_id: u32,
+    build_sha: String,
+    application_path: String,
+}
+
+fn ui_connection_identity_path() -> Result<PathBuf, String> {
+    Ok(gitmanager_data_dir()?.join(UI_CONNECTION_FILE))
+}
+
+fn write_ui_connection_identity(application: &Path, process_id: u32) -> Result<(), String> {
+    if process_id <= 1 {
+        return Err("Refusing to publish an invalid GitManager UI process ID.".to_string());
+    }
+    let application_path = fs::canonicalize(application)
+        .map_err(|error| format!("Could not resolve the main GitManager binary path: {error}"))?;
+    let identity = UiConnectionIdentity {
+        process_id,
+        build_sha: SERVICE_BUILD_SHA.to_string(),
+        application_path: application_path.to_string_lossy().into_owned(),
+    };
+    let path = ui_connection_identity_path()?;
+    write_private_json(&path, &identity)
+        .map_err(|error| format!("Could not publish the UI IPC identity: {error}"))
+}
+
+fn read_ui_connection_identity() -> Option<UiConnectionIdentity> {
+    let path = ui_connection_identity_path().ok()?;
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() > 16 * 1024 {
+        return None;
+    }
+    let identity: UiConnectionIdentity = serde_json::from_slice(&bytes).ok()?;
+    if identity.process_id <= 1 || identity.build_sha != SERVICE_BUILD_SHA {
+        return None;
+    }
+    let application = PathBuf::from(&identity.application_path);
+    if !process_executable_matches(identity.process_id, &application).ok()? {
+        return None;
+    }
+    Some(identity)
+}
+
+/// Validates the UI identity supplied to the service IPC startup mode.
+/// The build SHA is compiled into both executables; the OS process image query
+/// verifies that the PID currently refers to the supplied main binary.
+pub fn validate_service_client_identity(
+    process_id: u32,
+    build_sha: &str,
+    application: &Path,
+) -> Result<(), String> {
+    if process_id <= 1 {
+        return Err("The UI process ID is invalid.".to_string());
+    }
+    if build_sha != SERVICE_BUILD_SHA {
+        return Err(format!(
+            "UI/service build identity mismatch (UI {build_sha}, service {SERVICE_BUILD_SHA})."
+        ));
+    }
+    let expected = fs::canonicalize(application)
+        .map_err(|error| format!("Could not resolve the supplied main binary path: {error}"))?;
+    if !process_executable_matches(process_id, &expected)? {
+        return Err(format!(
+            "PID {process_id} is not running the supplied GitManager binary path."
+        ));
+    }
+    Ok(())
+}
+
+fn process_executable_matches(process_id: u32, expected: &Path) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        return windows_process::process_image_path_matches(process_id, expected);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let actual = fs::read_link(format!("/proc/{process_id}/exe"))
+            .map_err(|error| format!("Could not inspect UI process {process_id}: {error}"))?;
+        let actual = fs::canonicalize(actual).unwrap_or_else(|_| actual);
+        let expected = fs::canonicalize(expected).unwrap_or_else(|_| expected.to_path_buf());
+        return Ok(actual == expected);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut buffer = vec![0u8; 4096];
+        let length = unsafe {
+            proc_pidpath(
+                process_id as i32,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() as u32,
+            )
+        };
+        if length <= 0 {
+            return Err(format!("Could not inspect UI process {process_id} executable path."));
+        }
+        let actual = PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..length as usize]));
+        let actual = fs::canonicalize(actual).unwrap_or_else(|_| actual);
+        let expected = fs::canonicalize(expected).unwrap_or_else(|_| expected.to_path_buf());
+        return Ok(actual == expected);
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (process_id, expected);
+        Err("This platform cannot verify the UI executable identity.".to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "proc")]
+extern "C" {
+    fn proc_pidpath(pid: i32, buffer: *mut std::ffi::c_void, buffersize: u32) -> i32;
+}
+
 fn spawn_core_service_process(executable: &Path) -> Result<Child, String> {
     let (stdout, stderr) = open_core_service_log_streams()?;
     let mut command = Command::new(executable);
+    command.arg("--ipc");
+    if let Some(identity) = read_ui_connection_identity() {
+        command.arg(format!(
+            "-connect={}-{}-{}",
+            identity.process_id,
+            identity.build_sha,
+            identity.application_path,
+        ));
+    }
     command.stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr);
@@ -4621,6 +4739,22 @@ fn run_supervisor(arguments: Vec<std::ffi::OsString>) -> i32 {
             return 1;
         }
     };
+    let helper_executable = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            record_supervisor_start_failure(&format!("Could not resolve crash_helper executable: {error}"));
+            return 1;
+        }
+    };
+    if let Err(error) = launch_service_supervisor(&helper_executable, &application, pid) {
+        let _ = child.kill();
+        let _ = child.wait();
+        record_supervisor_start_failure(&format!("Could not start the independent GitManager service monitor: {error}"));
+        return 1;
+    }
+
     let started = Instant::now();
     let mut last_heartbeat: Option<Instant> = None;
     let mut stale_since: Option<Instant> = None;
