@@ -64,9 +64,9 @@ const UI_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 const UI_RECOVERY_GRACE: Duration = Duration::from_secs(15);
 const SUPERVISOR_POLL: Duration = Duration::from_millis(400);
 const MAX_MESSAGE_BYTES: u64 = 8 * 1024 * 1024;
-pub const SERVICE_PROTOCOL_VERSION: u32 = 5;
+pub const SERVICE_PROTOCOL_VERSION: u32 = 6;
 const MAX_CONCURRENT_SERVICE_REQUESTS: usize = 32;
-pub const SERVICE_GENERATION: u32 = 6;
+pub const SERVICE_GENERATION: u32 = 7;
 
 // Set only by this process's Status probe. On Windows, the kernel-reported
 // named-pipe server PID remains available even if the peer closes before
@@ -602,6 +602,8 @@ enum ServiceCommand {
     SaveAppPreferences { payload: serde_json::Value },
     GetRepositoryIndexGeneration,
     LoadIndexedRepositories { filter_mode: String },
+    #[cfg(all(feature = "account-storage", feature = "repository-data", feature = "notification-storage", feature = "preferences-storage", feature = "task-manager"))]
+    LoadWorkspaceSnapshot,
     LoadRepositoryPreferences { repo_path: String, repo_id: Option<String> },
     SaveRepositoryPreferences { repo_path: String, payload: serde_json::Value },
     CaptureRepositoryArchive { repo_path: String, kind: String, archive_root: Option<String> },
@@ -1323,6 +1325,34 @@ fn load_indexed_repositories(state: &ServiceState, filter_mode: String) -> Servi
             )
         });
     repository_data_response(state, "Indexed repository snapshot", result)
+}
+
+#[cfg(all(feature = "account-storage", feature = "repository-data", feature = "notification-storage", feature = "preferences-storage", feature = "task-manager"))]
+fn load_workspace_snapshot(state: &ServiceState) -> ServiceResponse {
+    let result = (|| -> Result<serde_json::Value, String> {
+        let index = gitmanager_core::repository_index::load_persisted_repository_index()?;
+        let (repositories, truncated) = index
+            .map(|index| (index.repositories, index.truncated))
+            .unwrap_or_else(|| (Vec::new(), false));
+        let repositories =
+            gitmanager_core::repository_index::build_indexed_summary_with_scan_status(
+                repositories,
+                "grouped",
+                truncated,
+            );
+        let tasks = task_manager::get_task_manager_snapshot()?;
+        let notifications = gitmanager_core::notification_center::list_notifications()?;
+        let preferences = gitmanager_core::load_background_preferences()?;
+        let accounts = gitmanager_core::account_store::load_accounts()?;
+        Ok(serde_json::json!({
+            "repositories": repositories,
+            "tasks": tasks,
+            "notifications": notifications,
+            "preferences": preferences,
+            "accounts": accounts,
+        }))
+    })();
+    repository_data_response(state, "Workspace snapshot", result)
 }
 
 #[cfg(not(feature = "repository-data"))]
@@ -2210,6 +2240,8 @@ fn dispatch_service_request_frame(
                 ServiceCommand::GetRepositoryIndexGeneration => get_repository_index_generation(state),
                 ServiceCommand::LoadIndexedRepositories { filter_mode } =>
                     load_indexed_repositories(state, filter_mode),
+                #[cfg(all(feature = "account-storage", feature = "repository-data", feature = "notification-storage", feature = "preferences-storage", feature = "task-manager"))]
+                ServiceCommand::LoadWorkspaceSnapshot => load_workspace_snapshot(state),
                 ServiceCommand::LoadRepositoryPreferences { repo_path, repo_id } => {
                     let lock_path = repo_path.clone();
                     with_repository_operation_lock(&lock_path, || {
@@ -2804,6 +2836,14 @@ pub fn service_get_repository_index_generation() -> Result<serde_json::Value, St
 }
 pub fn service_load_indexed_repositories(filter_mode: String) -> Result<serde_json::Value, String> {
     service_response_data(ServiceCommand::LoadIndexedRepositories { filter_mode }, "indexed repository snapshot")
+}
+
+#[cfg(all(feature = "account-storage", feature = "repository-data", feature = "notification-storage", feature = "preferences-storage", feature = "task-manager"))]
+pub fn service_load_workspace_snapshot() -> Result<(ServiceStatus, serde_json::Value), String> {
+    let response = send_service_request(ServiceCommand::LoadWorkspaceSnapshot)?;
+    let data = response.data
+        .ok_or_else(|| "The core service returned no workspace snapshot payload.".to_string())?;
+    Ok((response.status, data))
 }
 
 pub fn service_load_repository_preferences(

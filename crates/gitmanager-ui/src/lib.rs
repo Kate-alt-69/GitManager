@@ -1,6 +1,8 @@
-//! Small contextual surfaces used by the GitManager Mini window host.
+//! GitManager's GPUI Kit desktop surfaces.
 //!
-//! Mini is not a second Git client. The host creates these views for task
-//! progress, notifications, confirmations, and recoverable operation errors.
+//! Main and Mini are presentation clients. Repository state, notifications,
+//! preferences, and TaskManager operations remain owned by gitmanager.service.
 
+pub mod main_view;
 pub mod mini;
+pub mod service;

@@ -12,3 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 gpui-kit = "=0.13.0"
+crash-helper = { path = "../crash-helper", features = ["account-storage", "repository-data", "notification-storage", "preferences-storage", "task-manager"] }
+gitmanager-core = { path = "../gitmanager-core" }
+serde_json = "1.0"

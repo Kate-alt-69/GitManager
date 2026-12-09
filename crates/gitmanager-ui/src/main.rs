@@ -1,232 +1,86 @@
-use gpui_kit::component::button::Button;
-use gpui_kit::component::*;
-use gpui_kit::*;
+use gitmanager_ui::{main_view::MainView, mini::MiniSurface, service::WorkspaceStore};
+use gpui_kit::{AppContext as _, *};
+use std::ffi::OsString;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::time::Duration;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
-    Repositories,
-    Activity,
-    Accounts,
-    Settings,
-    About,
-}
+fn start_supervision(args: &[OsString]) -> Result<(), String> {
+    if crash_helper::is_supervised_child(args) {
+        return Ok(());
+    }
 
-impl Page {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Repositories => "Repositories",
-            Self::Activity => "Activity",
-            Self::Accounts => "Accounts",
-            Self::Settings => "Settings",
-            Self::About => "About GitManager",
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Could not resolve GitManager's executable path: {error}"))?;
+    match crash_helper::launch_supervisor(&executable, args) {
+        Ok(true) => std::process::exit(0),
+        Ok(false) if cfg!(debug_assertions) || crash_helper::supervisor_should_bypass() => Ok(()),
+        Ok(false) => Err("GitManager's crash_helper sidecar is missing. Rebuild or reinstall the native application.".to_string()),
+        Err(error) if cfg!(debug_assertions) => {
+            eprintln!("GitManager supervisor is unavailable in this development run: {error}");
+            Ok(())
         }
-    }
-
-    fn description(self) -> &'static str {
-        match self {
-            Self::Repositories => "Your local repositories and their current state.",
-            Self::Activity => "Recent GitManager operations and background work.",
-            Self::Accounts => "Provider identities and authentication status.",
-            Self::Settings => "Application behavior, storage, and notifications.",
-            Self::About => "Version information, licenses, and project links.",
-        }
-    }
-}
-
-struct GitManagerApp {
-    page: Page,
-}
-
-impl GitManagerApp {
-    fn nav_button(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        page: Page,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        Button::new(id)
-            .label(label)
-            .selected(self.page == page)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.page = page;
-                cx.notify();
-            }))
-    }
-
-    fn page_content(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let heading = div()
-            .v_flex()
-            .gap_1()
-            .child(div().text_xl().font_bold().child(self.page.title()))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.page.description()),
-            );
-
-        match self.page {
-            Page::Repositories => div()
-                .v_flex()
-                .size_full()
-                .gap_6()
-                .child(heading)
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_2()
-                        .p_5()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .rounded(cx.theme().radius)
-                        .child(div().font_medium().child("No repositories loaded"))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("The repository service will populate this workspace when the native host is connected."),
-                        )
-                        .child(Button::new("add-repository").primary().label("Add repository")),
-                ),
-            Page::Activity => div()
-                .v_flex()
-                .size_full()
-                .gap_6()
-                .child(heading)
-                .child(
-                    div()
-                        .p_5()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .rounded(cx.theme().radius)
-                        .child("No recent activity"),
-                ),
-            Page::Accounts => div()
-                .v_flex()
-                .size_full()
-                .gap_6()
-                .child(heading)
-                .child(
-                    div()
-                        .p_5()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .rounded(cx.theme().radius)
-                        .child("No provider accounts connected"),
-                ),
-            Page::Settings => div()
-                .v_flex()
-                .size_full()
-                .gap_5()
-                .child(heading)
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_3()
-                        .child(setting_row("General", "Startup behavior, appearance, and application defaults"))
-                        .child(setting_row("Repositories", "Scanning roots, indexing depth, and dependency repositories"))
-                        .child(setting_row("Notifications", "In-app alerts, system notifications, and quiet behavior"))
-                        .child(setting_row("Storage", "Repository metadata, archives, and cache locations"))
-                        .child(setting_row("Background service", "Service status, recovery, and diagnostics")),
-                ),
-            Page::About => div()
-                .v_flex()
-                .size_full()
-                .gap_5()
-                .child(heading)
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_2()
-                        .p_5()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .rounded(cx.theme().radius)
-                        .child(div().text_lg().font_semibold().child("GitManager"))
-                        .child("A focused workspace for managing local and remote Git repositories.")
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Version details will be read from the application build metadata."),
-                        ),
-                )
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_2()
-                        .child(setting_row("Open source", "Apache-2.0"))
-                        .child(setting_row("Project", "Kastrick / GitManager"))
-                        .child(setting_row("UI framework", "GPUI + GPUI Kit")),
-                ),
-        }
-    }
-}
-
-fn setting_row(title: &'static str, description: &'static str) -> Div {
-    div()
-        .v_flex()
-        .gap_1()
-        .p_3()
-        .child(div().font_medium().child(title))
-        .child(div().text_sm().child(description))
-}
-
-impl Render for GitManagerApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .child(
-                v_flex()
-                    .w(px(224.))
-                    .h_full()
-                    .gap_3()
-                    .p_3()
-                    .border_r_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap_1()
-                            .p_2()
-                            .child(div().font_bold().child("GitManager"))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("Repository workspace"),
-                            ),
-                    )
-                    .child(self.nav_button("nav-repositories", "Repositories", Page::Repositories, cx))
-                    .child(self.nav_button("nav-activity", "Activity", Page::Activity, cx))
-                    .child(self.nav_button("nav-accounts", "Accounts", Page::Accounts, cx))
-                    .child(div().flex_1())
-                    .child(self.nav_button("nav-settings", "Settings", Page::Settings, cx))
-                    .child(self.nav_button("nav-about", "About", Page::About, cx)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .p_6()
-                    .child(self.page_content(cx)),
-            )
+        Err(error) => Err(error),
     }
 }
 
 fn main() {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let Err(error) = start_supervision(&args) {
+        crash_helper::report_supervisor_launch_failure(&error);
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
+
+    let mini_mode = args.iter().any(|argument| argument.to_string_lossy() == "--mini");
+    let heartbeat_stop = Arc::new(AtomicBool::new(false));
+    let thread_stop = heartbeat_stop.clone();
+    let heartbeat_thread = std::thread::Builder::new()
+        .name("gitmanager-ui-heartbeat".to_string())
+        .spawn(move || {
+            while !thread_stop.load(Ordering::Acquire) {
+                let _ = crash_helper::report_ui_heartbeat_from_env();
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        })
+        .ok();
+
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| GitManagerApp {
-                    page: Page::Repositories,
+            cx.set_global(WorkspaceStore::default());
+
+            if mini_mode {
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::centered(None, size(px(420.), px(460.)), cx)),
+                    window_min_size: Some(size(px(380.), px(320.))),
+                    app_id: Some("gitmanager-mini".into()),
+                    ..Default::default()
+                };
+                gpui_kit::open_window(options, cx, |window, cx| {
+                    cx.new(|cx| MiniSurface::new(window, cx))
                 })
-            })
-            .detach_and_log_err(cx);
+                .detach_and_log_err(cx);
+            } else {
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
+                    window_min_size: Some(size(px(960.), px(620.))),
+                    app_id: Some("gitmanager-main".into()),
+                    ..Default::default()
+                };
+                gpui_kit::open_window(options, cx, |window, cx| {
+                    cx.new(|cx| MainView::new(window, cx))
+                })
+                .detach_and_log_err(cx);
+            }
         });
+
+    heartbeat_stop.store(true, Ordering::Release);
+    if let Some(thread) = heartbeat_thread {
+        let _ = thread.join();
+    }
+    crash_helper::report_ui_shutdown_from_env();
 }
