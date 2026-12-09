@@ -5614,6 +5614,21 @@ mod tests {
     }
 
     #[test]
+    fn service_connect_identity_matches_the_running_executable() {
+        let executable = std::env::current_exe().expect("current test executable");
+        super::validate_service_client_identity(
+            std::process::id(),
+            super::SERVICE_BUILD_SHA,
+            &executable,
+        ).expect("current process identity should validate");
+        assert!(super::validate_service_client_identity(
+            std::process::id(),
+            "not-the-build-sha",
+            &executable,
+        ).is_err());
+    }
+
+    #[test]
     fn persistent_service_session_echoes_request_ids_and_authenticates_requests() {
         let persistence_path = std::env::temp_dir()
             .join(format!("gitmanager-session-test-{}.json", Uuid::new_v4()));
