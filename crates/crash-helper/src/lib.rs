@@ -3235,7 +3235,7 @@ fn find_crash_helper(current_exe: &Path) -> Option<PathBuf> {
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let triple = host_target_triple();
 
-    let directories = vec![
+    let mut directories = vec![
         executable_dir.to_path_buf(),
         executable_dir.join("resources"),
         executable_dir.join("Resources"),
@@ -3296,7 +3296,7 @@ fn find_core_service_executable(application: &Path) -> Option<PathBuf> {
     let executable_dir = application.parent()?;
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let triple = host_target_triple();
-    let directories = vec![
+    let mut directories = vec![
         executable_dir.to_path_buf(),
         executable_dir.join("resources"),
         executable_dir.join("Resources"),
@@ -3787,7 +3787,7 @@ impl CoreServiceSupervisor {
                         let lock_path = gitmanager_data_dir()
                             .ok()
                             .map(|directory| directory.join(LOCK_FILE));
-                        let lock_released = lock_path.as_deref().is_some_and(|path| {
+                        let mut lock_released = lock_path.as_deref().is_some_and(|path| {
                             wait_for_exclusive_lock_release(path, Duration::from_secs(4))
                         });
 
@@ -4197,7 +4197,7 @@ fn write_private_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<(
 	Ok(())
 }
 
-fn set_private_permissions(_path: &Path) -> std::io::Result<()> {
+fn set_private_permissions(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
