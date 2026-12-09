@@ -192,7 +192,11 @@ impl MainView {
         if self.loaded_repo_path.as_deref() == Some(repo_path.as_str()) && !self.repo_changes_loading {
             return;
         }
+        let repository_changed = self.loaded_repo_path.as_deref() != Some(repo_path.as_str());
         self.loaded_repo_path = Some(repo_path.clone());
+        if repository_changed {
+            self.repo_changes.clear();
+        }
         self.repo_changes_loading = true;
         self.repo_changes_error = None;
         self.repo_operation_status = Some("Loading working-tree changes…".to_string());
