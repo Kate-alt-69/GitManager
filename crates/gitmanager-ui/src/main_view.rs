@@ -1,4 +1,5 @@
 use crate::mini::MiniSurface;
+use crash_helper::EnqueueTaskRequest;
 use crate::service::{GitManagerService, WorkspaceHandle, WorkspaceStore};
 use gpui_kit::component::{
     ActiveTheme as _,
@@ -107,6 +108,35 @@ impl MainView {
     fn cancel_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
         self.run_action(&format!("Canceling task {task_id}…"), move || {
             GitManagerService::cancel_task(task_id).map(|_| format!("Task {task_id} canceled"))
+        }, cx);
+    }
+
+    fn enqueue_repository_task(
+        &mut self,
+        repo_name: String,
+        disk_path: String,
+        kind: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = kind.to_string();
+        let title = match kind.as_str() {
+            "fetch" => "Fetch remote updates",
+            "pull" => "Pull remote changes",
+            _ => "Git operation",
+        }.to_string();
+        let progress = format!("Queueing {title.to_lowercase()} for {repo_name}…");
+        self.run_action(&progress, move || {
+            let id = GitManagerService::enqueue_task(EnqueueTaskRequest {
+                repo_name,
+                disk_path,
+                kind,
+                title: Some(title),
+                clone_url: None,
+                commit_message: None,
+                branch: None,
+                paths: None,
+            })?;
+            Ok(format!("Task #{id} queued"))
         }, cx);
     }
 
@@ -253,16 +283,34 @@ impl MainView {
         });
 
         let detail_view = if let Some(repository) = detail {
+            let repo_name = repository.name.clone();
+            let disk_path = repository.path.clone();
+            let has_remote = repository.has_remote;
+            let mut actions = h_flex().gap_2();
+            if has_remote {
+                let fetch_name = repo_name.clone();
+                let fetch_path = disk_path.clone();
+                let pull_name = repo_name.clone();
+                let pull_path = disk_path.clone();
+                actions = actions
+                    .child(Button::new("repository-fetch").label("Fetch").on_click(cx.listener(move |this, _, _, cx| {
+                        this.enqueue_repository_task(fetch_name.clone(), fetch_path.clone(), "fetch", cx);
+                    })))
+                    .child(Button::new("repository-pull").label("Pull").on_click(cx.listener(move |this, _, _, cx| {
+                        this.enqueue_repository_task(pull_name.clone(), pull_path.clone(), "pull", cx);
+                    })));
+            }
             div()
                 .v_flex()
                 .gap_3()
                 .child(div().text_lg().font_semibold().child(repository.name.clone()))
-                .child(div().text_sm().child(repository.path.clone()))
+                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(repository.path.clone()))
+                .child(actions)
                 .child(div().font_medium().child("Repository status"))
                 .child(format!("Branch   {}", repository.current_branch))
                 .child(format!("Changes   {}", repository.dirty_files_count))
                 .child(format!("Commits loaded   {}", repository.total_commits_loaded))
-                .child(format!("Remote   {}", if repository.has_remote { "Configured" } else { "Local only" }))
+                .child(format!("Remote   {}", if has_remote { "Configured" } else { "Local only" }))
                 .child(format!("Provider   {}", if repository.primary_provider.is_empty() { "Local" } else { repository.primary_provider.as_str() }))
         } else {
             div()
