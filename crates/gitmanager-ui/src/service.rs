@@ -209,6 +209,70 @@ impl GitManagerService {
     pub fn repository_name(repository: &GitRepositoryInfo) -> String {
         repository.name.clone()
     }
+
+    pub fn repository_changes(repo_path: String) -> Result<Vec<gitmanager_core::models::WorktreeChange>, String> {
+        decode(crash_helper::service_get_repository_changes(repo_path)?, "repository changes")
+    }
+
+    pub fn read_repository_diff(
+        repo_path: String,
+        relative_path: String,
+        staged: bool,
+    ) -> Result<String, String> {
+        decode(
+            crash_helper::service_read_repository_file_diff(repo_path, relative_path, staged)?,
+            "repository diff",
+        )
+    }
+
+    pub fn stage_repository_paths(
+        repo_path: String,
+        paths: Vec<String>,
+    ) -> Result<Vec<gitmanager_core::models::WorktreeChange>, String> {
+        decode(
+            crash_helper::service_stage_repository_paths(repo_path, paths)?,
+            "staged repository changes",
+        )
+    }
+
+    pub fn unstage_repository_paths(
+        repo_path: String,
+        paths: Vec<String>,
+    ) -> Result<Vec<gitmanager_core::models::WorktreeChange>, String> {
+        decode(
+            crash_helper::service_unstage_repository_paths(repo_path, paths)?,
+            "unstaged repository changes",
+        )
+    }
+
+    pub fn preview_repository_commit(
+        repo_path: String,
+    ) -> Result<gitmanager_core::models::RepositoryCommitPreview, String> {
+        decode(
+            crash_helper::service_preview_repository_commit(repo_path)?,
+            "repository commit preview",
+        )
+    }
+
+    pub fn create_repository_commit(
+        repo_path: String,
+        message: String,
+        expected_index_tree: String,
+    ) -> Result<(String, Vec<gitmanager_core::models::WorktreeChange>), String> {
+        decode(
+            crash_helper::service_create_repository_commit(repo_path, message, expected_index_tree)?,
+            "repository commit result",
+        )
+    }
+
+    pub fn preview_repository_pull(
+        repo_path: String,
+    ) -> Result<gitmanager_core::models::PullPreview, String> {
+        decode(
+            crash_helper::service_preview_repository_pull(repo_path)?,
+            "repository pull preview",
+        )
+    }
 }
 
 fn decode_field<T: serde::de::DeserializeOwned>(
