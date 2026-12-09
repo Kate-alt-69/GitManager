@@ -2633,6 +2633,241 @@ fn send_legacy_tcp_status(endpoint: &Endpoint) -> Result<ServiceResponse, String
     finish_service_response(endpoint.version, &response_bytes)
 }
 
+fn send_legacy_local_status(endpoint: &Endpoint) -> Result<ServiceResponse, String> {
+    let expected_name = service_socket_name(&gitmanager_data_dir()?).0;
+    if endpoint.name != expected_name {
+        return Err("Legacy service-control socket name does not match this user's GitManager data directory.".to_string());
+    }
+    let request = ServiceRequest {
+        token: endpoint.token.clone(),
+        command: ServiceCommand::Status,
+    };
+    let encoded = serde_json::to_vec(&request)
+        .map_err(|error| format!("Could not encode legacy service status request: {error}"))?;
+
+    #[cfg(unix)]
+    let response_bytes = {
+        let mut stream = connect_service_local_socket(&endpoint.name, Duration::from_secs(2))
+            .map_err(|error| format!("Could not connect to the previous GitManager service: {error}"))?;
+        stream.set_recv_timeout(Some(Duration::from_secs(3))).ok();
+        stream.set_send_timeout(Some(Duration::from_secs(3))).ok();
+        write_service_frame(&mut stream, &encoded)
+            .map_err(|error| format!("Could not send legacy service status request: {error}"))?;
+        read_service_frame(&mut stream)
+            .map_err(|error| format!("Could not read legacy service status response: {error}"))?
+    };
+
+    #[cfg(windows)]
+    let (response_bytes, pipe_server_pid) = send_windows_service_frame(
+        &endpoint.name,
+        &encoded,
+        Duration::from_secs(2),
+        Duration::from_secs(3),
+        true,
+    )?;
+
+    let response = finish_service_response(endpoint.version, &response_bytes)?;
+    #[cfg(windows)]
+    if !service_pipe_server_identity_matches(pipe_server_pid, response.status.process_id) {
+        return Err(format!(
+            "Legacy service IPC peer identity mismatch: pipe PID {pipe_server_pid}, status PID {}.",
+            response.status.process_id
+        ));
+    }
+    Ok(response)
+}
+
+#[cfg(unix)]
+fn send_persistent_service_request(
+    endpoint: &Endpoint,
+    command: ServiceCommand,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<ServiceResponse, String> {
+    let clients = UNIX_SERVICE_CLIENT.get_or_init(|| Mutex::new(None));
+    let mut guard = clients.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let replace = guard.as_ref().is_none_or(|client| {
+        client.endpoint_name != endpoint.name || client.token != endpoint.token
+    });
+    if replace {
+        *guard = None;
+        let stream = connect_service_local_socket(&endpoint.name, connect_timeout)
+            .map_err(|error| format!("Could not connect to GitManager core service: {error}"))?;
+        guard.replace(UnixServiceClient {
+            endpoint_name: endpoint.name.clone(),
+            token: endpoint.token.clone(),
+            next_request_id: 1,
+            stream,
+        });
+    }
+
+    let result = (|| {
+        let client = guard.as_mut().expect("persistent service client was initialized");
+        client.stream.set_recv_timeout(Some(read_timeout))
+            .map_err(|error| format!("Could not set service IPC receive timeout: {error}"))?;
+        client.stream.set_send_timeout(Some(Duration::from_secs(15)))
+            .map_err(|error| format!("Could not set service IPC send timeout: {error}"))?;
+
+        let request_id = client.next_request_id;
+        client.next_request_id = client.next_request_id.wrapping_add(1).max(1);
+        let session_request = ServiceSessionRequest {
+            request_id,
+            request: ServiceRequest { token: endpoint.token.clone(), command },
+        };
+        let encoded = serde_json::to_vec(&session_request)
+            .map_err(|error| format!("Could not encode persistent service request: {error}"))?;
+        if encoded.is_empty() || encoded.len() as u64 >= MAX_MESSAGE_BYTES {
+            return Err("Service-control request exceeded its size limit.".to_string());
+        }
+        write_service_frame(&mut client.stream, &encoded)
+            .map_err(|error| format!("Could not send service-control request: {error}"))?;
+        let response_bytes = read_service_frame(&mut client.stream)
+            .map_err(|error| format!("Could not read service-control response: {error}"))?;
+        let envelope: ServiceSessionResponse = serde_json::from_slice(&response_bytes)
+            .map_err(|error| format!("Persistent service response was invalid: {error}"))?;
+        if envelope.request_id != request_id {
+            return Err(format!(
+                "Service IPC response ID mismatch: expected {request_id}, received {}.",
+                envelope.request_id
+            ));
+        }
+        let response_bytes = serde_json::to_vec(&envelope.response)
+            .map_err(|error| format!("Could not decode persistent service response: {error}"))?;
+        finish_service_response(endpoint.version, &response_bytes)
+    })();
+
+    if result.is_err() {
+        // Do not replay a command whose response was lost: a write may already
+        // have completed. The next independent request will establish a fresh
+        // connection using the current endpoint token.
+        *guard = None;
+    }
+    result
+}
+
+#[cfg(windows)]
+fn send_persistent_service_request(
+    endpoint: &Endpoint,
+    command: ServiceCommand,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<ServiceResponse, String> {
+    use interprocess::os::windows::named_pipe::pipe_mode;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::time::timeout;
+
+    let runtime = windows_ipc_runtime()?;
+    let clients = WINDOWS_SERVICE_CLIENT.get_or_init(|| tokio::sync::Mutex::new(None));
+    let endpoint_name = endpoint.name.clone();
+    let endpoint_token = endpoint.token.clone();
+    let endpoint_version = endpoint.version;
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+
+    runtime.spawn(async move {
+        let result = async {
+            let mut guard = clients.lock().await;
+            let replace = guard.as_ref().is_none_or(|client| {
+                client.endpoint_name != endpoint_name || client.token != endpoint_token
+            });
+            if replace {
+                *guard = None;
+                let pipe = timeout(
+                    connect_timeout,
+                    interprocess::os::windows::named_pipe::tokio::DuplexPipeStream::<pipe_mode::Bytes>::connect_by_path_with_wait_mode(
+                        endpoint_name.as_str(),
+                        ConnectWaitMode::Timeout(connect_timeout),
+                    ),
+                )
+                .await
+                .map_err(|_| "Timed out connecting to the GitManager service pipe".to_string())?
+                .map_err(|error| format!("Could not connect to GitManager service pipe: {error}"))?;
+                let server_pid = pipe.server_process_id()
+                    .map_err(|error| format!("Could not identify the GitManager pipe server PID: {error}"))?;
+                LAST_SERVICE_CONTROL_PEER_PID.store(server_pid, Ordering::Release);
+                *guard = Some(WindowsServiceClient {
+                    endpoint_name: endpoint_name.clone(),
+                    token: endpoint_token.clone(),
+                    next_request_id: 1,
+                    server_pid,
+                    pipe,
+                });
+            }
+
+            let result = async {
+                let client = guard.as_mut().expect("persistent Windows service client was initialized");
+                let request_id = client.next_request_id;
+                client.next_request_id = client.next_request_id.wrapping_add(1).max(1);
+                let session_request = ServiceSessionRequest {
+                    request_id,
+                    request: ServiceRequest { token: endpoint_token.clone(), command },
+                };
+                let encoded = serde_json::to_vec(&session_request)
+                    .map_err(|error| format!("Could not encode persistent service request: {error}"))?;
+                if encoded.is_empty() || encoded.len() as u64 >= MAX_MESSAGE_BYTES {
+                    return Err("Service-control request exceeded its size limit.".to_string());
+                }
+                let length = u32::try_from(encoded.len())
+                    .map_err(|_| "Service-control request is too large.".to_string())?;
+                let mut frame = Vec::with_capacity(encoded.len() + 4);
+                frame.extend_from_slice(&length.to_be_bytes());
+                frame.extend_from_slice(&encoded);
+
+                timeout(Duration::from_secs(15), async {
+                    client.pipe.write_all(&frame).await?;
+                    client.pipe.flush().await
+                })
+                .await
+                .map_err(|_| "Timed out sending the GitManager service request".to_string())?
+                .map_err(|error| format!("Could not send GitManager service request: {error}"))?;
+
+                let response_bytes = timeout(read_timeout, async {
+                    let mut header = [0u8; 4];
+                    client.pipe.read_exact(&mut header).await?;
+                    let response_length = u32::from_be_bytes(header) as u64;
+                    if response_length == 0 || response_length >= MAX_MESSAGE_BYTES {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "Service IPC response frame has an invalid length"));
+                    }
+                    let mut response = vec![0u8; response_length as usize];
+                    client.pipe.read_exact(&mut response).await?;
+                    Ok::<Vec<u8>, io::Error>(response)
+                })
+                .await
+                .map_err(|_| format!("Timed out waiting {} seconds for the GitManager service response", read_timeout.as_secs()))?
+                .map_err(|error| format!("Could not read GitManager service response: {error}"))?;
+
+                let envelope: ServiceSessionResponse = serde_json::from_slice(&response_bytes)
+                    .map_err(|error| format!("Persistent service response was invalid: {error}"))?;
+                if envelope.request_id != request_id {
+                    return Err(format!(
+                        "Service IPC response ID mismatch: expected {request_id}, received {}.",
+                        envelope.request_id
+                    ));
+                }
+                let response_bytes = serde_json::to_vec(&envelope.response)
+                    .map_err(|error| format!("Could not decode persistent service response: {error}"))?;
+                let response = finish_service_response(endpoint_version, &response_bytes)?;
+                if !service_pipe_server_identity_matches(client.server_pid, response.status.process_id) {
+                    return Err(format!(
+                        "GitManager IPC peer identity mismatch: Windows named pipe is served by PID {}, but the authenticated status frame reported PID {}.",
+                        client.server_pid, response.status.process_id
+                    ));
+                }
+                Ok(response)
+            }.await;
+
+            if result.is_err() {
+                *guard = None;
+            }
+            result
+        }.await;
+        let _ = sender.send(result);
+    });
+
+    let maximum_wait = connect_timeout + Duration::from_secs(17) + read_timeout;
+    receiver.recv_timeout(maximum_wait)
+        .map_err(|error| format!("Windows IPC worker did not complete: {error:?}"))?
+}
+
 fn send_service_request(command: ServiceCommand) -> Result<ServiceResponse, String> {
     let data_dir = gitmanager_data_dir()?;
     let endpoint_path = data_dir.join(ENDPOINT_FILE);
@@ -2655,7 +2890,15 @@ fn send_service_request(command: ServiceCommand) -> Result<ServiceResponse, Stri
                 SERVICE_PROTOCOL_VERSION,
             ));
         }
-        return send_legacy_tcp_status(&endpoint);
+        if !endpoint.address.trim().is_empty() {
+            return send_legacy_tcp_status(&endpoint);
+        }
+        return send_legacy_local_status(&endpoint);
+    }
+
+    let expected_name = service_socket_name(&data_dir).0;
+    if endpoint.name != expected_name {
+        return Err("Service-control socket name does not match this user's GitManager data directory.".to_string());
     }
 
     let (connect_timeout, read_timeout) = match &command {
@@ -2664,72 +2907,18 @@ fn send_service_request(command: ServiceCommand) -> Result<ServiceResponse, Stri
         | ServiceCommand::Suspend { .. }
         | ServiceCommand::Resume
         | ServiceCommand::RequestScan
-        | ServiceCommand::RequestRemoteCheck => (
-            Duration::from_secs(2),
-            Duration::from_secs(3),
-        ),
+        | ServiceCommand::RequestRemoteCheck => (Duration::from_secs(2), Duration::from_secs(3)),
         ServiceCommand::CaptureRepositoryArchive { .. }
         | ServiceCommand::ListRepositoryArchives { .. }
         | ServiceCommand::RestoreRepositoryArchive { .. }
         | ServiceCommand::ConfigureArchiveCloudStorage { .. }
         | ServiceCommand::DisableArchiveCloudStorage { .. }
-        | ServiceCommand::SyncArchiveCloudStorage { .. } => (
-            Duration::from_secs(5),
-            Duration::from_secs(600),
-        ),
-        ServiceCommand::ConnectGitAccount { .. } => (
-            Duration::from_secs(5),
-            Duration::from_secs(300),
-        ),
-        _ => (
-            Duration::from_secs(5),
-            Duration::from_secs(90),
-        ),
+        | ServiceCommand::SyncArchiveCloudStorage { .. } => (Duration::from_secs(5), Duration::from_secs(600)),
+        ServiceCommand::ConnectGitAccount { .. } => (Duration::from_secs(5), Duration::from_secs(300)),
+        _ => (Duration::from_secs(5), Duration::from_secs(90)),
     };
 
-    let expected_name = service_socket_name(&data_dir).0;
-    if endpoint.name != expected_name {
-        return Err("Service-control socket name does not match this user's GitManager data directory.".to_string());
-    }
-    let request = ServiceRequest { token: endpoint.token, command };
-    let encoded = serde_json::to_vec(&request)
-        .map_err(|error| format!("Could not encode service-control request: {error}"))?;
-    if encoded.is_empty() || encoded.len() as u64 >= MAX_MESSAGE_BYTES {
-        return Err("Service-control request exceeded its size limit.".to_string());
-    }
-
-    #[cfg(windows)]
-    let (response_bytes, pipe_server_pid) = send_windows_service_frame(
-        &endpoint.name,
-        &encoded,
-        connect_timeout,
-        read_timeout,
-        matches!(&request.command, ServiceCommand::Status),
-    )?;
-
-    #[cfg(unix)]
-    let response_bytes = {
-        let mut stream = connect_service_local_socket(&endpoint.name, connect_timeout)
-            .map_err(|error| format!("Could not connect to GitManager core service: {error}"))?;
-        stream.set_recv_timeout(Some(read_timeout))
-            .map_err(|error| format!("Could not set service IPC receive timeout: {error}"))?;
-        stream.set_send_timeout(Some(Duration::from_secs(15)))
-            .map_err(|error| format!("Could not set service IPC send timeout: {error}"))?;
-        write_service_frame(&mut stream, &encoded)
-            .map_err(|error| format!("Could not send service-control request: {error}"))?;
-        read_service_frame(&mut stream)
-            .map_err(|error| format!("Could not read service-control response: {error}"))?
-    };
-
-    let response = finish_service_response(endpoint.version, &response_bytes)?;
-    #[cfg(windows)]
-    if !service_pipe_server_identity_matches(pipe_server_pid, response.status.process_id) {
-        return Err(format!(
-            "GitManager IPC peer identity mismatch: Windows named pipe is served by PID {pipe_server_pid}, but the authenticated status frame reported PID {}.",
-            response.status.process_id
-        ));
-    }
-    Ok(response)
+    send_persistent_service_request(&endpoint, command, connect_timeout, read_timeout)
 }
 
 #[cfg(any(windows, test))]
