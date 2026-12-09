@@ -352,7 +352,7 @@ impl MainView {
         }
 
         let mut history = v_flex().gap_2();
-        for entry in snapshot.tasks.history.iter().rev().take(8) {
+        for entry in snapshot.tasks.history.iter().take(8) {
             let mut row = h_flex()
                 .items_center()
                 .gap_3()

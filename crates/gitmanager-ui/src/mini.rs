@@ -175,7 +175,7 @@ impl Render for MiniSurface {
             }
             content = content.child(div().font_medium().child("Tasks")).child(task_list);
 
-            let failed = snapshot.tasks.history.iter().rev().find(|entry| entry.status == "failed");
+            let failed = snapshot.tasks.history.iter().find(|entry| entry.status == "failed");
             if let Some(entry) = failed {
                 content = content.child(
                     div()
