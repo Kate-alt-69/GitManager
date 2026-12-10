@@ -138,8 +138,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('Publisher="__PUBLISHER__"', manifest)
         self.assertIn('EntryPoint="Windows.FullTrustApplication"', manifest)
         self.assertIn('<rescap:Capability Name="runFullTrust"', manifest)
-        self.assertIn('<uap:Capability Name="internetClient"', manifest)
-        self.assertIn('<uap:Capability Name="privateNetworkClientServer"', manifest)
+        self.assertIn('<Capability Name="internetClient"', manifest)
+        self.assertIn('<Capability Name="privateNetworkClientServer"', manifest)
 
     def test_service_worker_is_packaged_but_not_registered_as_a_machine_service(self):
         build_source = (ROOT / "build.py").read_text(encoding="utf-8")
