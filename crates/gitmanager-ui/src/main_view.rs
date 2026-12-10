@@ -12,6 +12,13 @@ use gpui_kit::component::{
     Root,
 };
 use gpui_kit::{AppContext as _, Styled as _, *};
+use std::hash::{Hash, Hasher};
+
+fn element_key(value: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
@@ -68,7 +75,7 @@ impl MainView {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let observer = cx.observe(&workspace, |this, store, cx| {
             if this.loaded_repo_path.is_none() {
-                if let Some(path) = store.snapshot.as_ref()
+                if let Some(path) = this.workspace.read(cx).snapshot.as_ref()
                     .and_then(|snapshot| snapshot.repositories.repositories.first())
                     .map(|repository| repository.path.clone())
                 {
@@ -617,7 +624,7 @@ impl MainView {
                 let stage_repo = repo_path.clone();
                 let stage_file = relative_path.clone();
                 row = row.child(
-                    Button::new(("stage-file", relative_path.clone()))
+                    Button::new(("stage-file", element_key(&relative_path)))
                         .label("Stage")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.stage_repository_file(stage_repo.clone(), stage_file.clone(), cx);
@@ -628,7 +635,7 @@ impl MainView {
                 let unstage_repo = repo_path.clone();
                 let unstage_file = relative_path.clone();
                 row = row.child(
-                    Button::new(("unstage-file", relative_path.clone()))
+                    Button::new(("unstage-file", element_key(&relative_path)))
                         .label("Unstage")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.unstage_repository_file(unstage_repo.clone(), unstage_file.clone(), cx);
@@ -637,7 +644,7 @@ impl MainView {
                 let diff_repo = repo_path.clone();
                 let diff_file = relative_path.clone();
                 row = row.child(
-                    Button::new(("staged-diff", relative_path.clone()))
+                    Button::new(("staged-diff", element_key(&relative_path)))
                         .label("Staged diff")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.load_repository_diff(diff_repo.clone(), diff_file.clone(), true, cx);
@@ -648,7 +655,7 @@ impl MainView {
                 let diff_repo = repo_path.clone();
                 let diff_file = relative_path.clone();
                 row = row.child(
-                    Button::new(("working-diff", relative_path.clone()))
+                    Button::new(("working-diff", element_key(&relative_path)))
                         .label("Working diff")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.load_repository_diff(diff_repo.clone(), diff_file.clone(), false, cx);
@@ -781,7 +788,7 @@ impl MainView {
                     || (self.selected_repo_id.is_none() && index == 0);
                 let label = format!("{}   ·   {}", repository.name, repository.current_branch);
                 list = list.child(
-                    Button::new(("repository", repository.id.clone()))
+                    Button::new(("repository", element_key(&repository.id)))
                         .label(label)
                         .selected(selected)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1022,8 +1029,8 @@ impl MainView {
             row = row.child(
                 h_flex()
                     .gap_2()
-                    .child(Button::new(("read-notification", id.clone())).label("Mark read").on_click(cx.listener(move |this, _, _, cx| this.mark_notification_read(id.clone(), cx))))
-                    .child(Button::new(("dismiss-notification", dismiss_id.clone())).label("Dismiss").on_click(cx.listener(move |this, _, _, cx| this.dismiss_notification(dismiss_id.clone(), cx)))),
+                    .child(Button::new(("read-notification", element_key(&id))).label("Mark read").on_click(cx.listener(move |this, _, _, cx| this.mark_notification_read(id.clone(), cx))))
+                    .child(Button::new(("dismiss-notification", element_key(&dismiss_id))).label("Dismiss").on_click(cx.listener(move |this, _, _, cx| this.dismiss_notification(dismiss_id.clone(), cx)))),
             );
             notifications = notifications.child(row);
         }
@@ -1188,7 +1195,7 @@ impl Render for MainView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .p_6()
             .v_flex()
             .gap_3()
