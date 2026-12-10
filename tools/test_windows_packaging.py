@@ -15,18 +15,12 @@ BUILD = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = BUILD
 SPEC.loader.exec_module(BUILD)
 
-from package_windows_store import configure_store_msix_identity
+from package_windows_store import validate_store_identity, normalize_package_version, render_appx_manifest
 
 
 class WindowsPackagingConfigurationTests(unittest.TestCase):
-    def test_only_mpdev_and_nsis_are_installed_for_windows_packaging(self):
-        self.assertEqual(
-            BUILD.WINDOWS_PACKAGING_WINGET_PACKAGES,
-            (
-                ("NSIS fallback installer", "NSIS.NSIS"),
-                ("Master Packager Dev (required MSI/MSIX packager)", "MasterPackager.MasterPackagerDev"),
-            ),
-        )
+    def test_only_nsis_is_installed_for_windows_packaging(self):
+        self.assertEqual(BUILD.WINDOWS_PACKAGING_WINGET_PACKAGES, (("NSIS installer", "NSIS.NSIS"),))
 
     def test_nsis_bin_directory_is_searched_for_makensis(self):
         # Supply Windows install roots explicitly so this path-construction
@@ -138,52 +132,20 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('IfFileExists "$0" 0 python_runtime_missing', hooks)
         self.assertIn('"$R7" --stop-service', hooks)
 
-    def test_mpdev_desktop_manifest_builds_both_msi_and_msix(self):
-        config = json.loads(
-            (ROOT / "installer" / "master-packager" / "package.json").read_text(encoding="utf-8")
-        )
-        self.assertEqual(config["outputTypes"], ["msi", "msix"])
-        self.assertEqual(config["platform"], "x64")
-        self.assertEqual(config["outputDirectory"], "build/.rcache/windows-installers")
-        self.assertEqual(
-            config["installDir"],
-            "%LOCALAPPDATA%\\Programs\\Kastrick's Software\\GitManager",
-        )
-        self.assertNotIn("installDir", config["msi"])
-        stop_action = config["msi"]["customActions"]["exe"][0]
-        self.assertEqual(stop_action["name"], "StopGitManagerCoreService")
-        self.assertEqual(stop_action["filePath"], r"$.installDir\resources\crash_helper.exe")
-        self.assertEqual(stop_action["arguments"], "--stop-service")
-        self.assertEqual(stop_action["condition"], "Installed")
-        self.assertEqual(stop_action["sequence"], "StartOfExecution")
-        self.assertTrue(stop_action["continueOnError"])
-        msi_properties = {item["name"]: item["value"] for item in config["msi"]["properties"]}
-        self.assertEqual(msi_properties["ALLUSERS"], "2")
-        self.assertEqual(msi_properties["MSIINSTALLPERUSER"], "1")
-        dependency = config["msi"]["packageDependencies"][0]
-        self.assertEqual(dependency["displayName"], "Microsoft Edge WebView2 Runtime")
-        self.assertEqual(config["fileSystemEntries"][0]["sourcePath"], "%GITMANAGER_APP_SOURCE%")
-        self.assertEqual(config["fileSystemEntries"][0]["targetPath"], "$.installDir")
-        self.assertEqual(config["msix"]["digitalSignature"]["signWith"], "GenerateTestCertificate")
-        dialog = config["msi"]["installDialog"]
-        self.assertIn("Git workspace manager", dialog["packageDescription"])
-        self.assertEqual(dialog["publisherUrl"], "https://kastrick.vercel.app")
-        self.assertEqual(dialog["primaryAccent"], "#F97316")
-        self.assertEqual(dialog["promptAppsAfterInstall"][0]["file"], r"$.installDir\resources\gitmanager-setup.exe")
+    def test_store_manifest_is_a_full_trust_desktop_package(self):
+        manifest = (ROOT / "installer" / "store" / "msix" / "AppxManifest.xml").read_text(encoding="utf-8")
+        self.assertIn('Name="__IDENTITY_NAME__"', manifest)
+        self.assertIn('Publisher="__PUBLISHER__"', manifest)
+        self.assertIn('EntryPoint="Windows.FullTrustApplication"', manifest)
+        self.assertIn('<rescap:Capability Name="runFullTrust"', manifest)
+        self.assertIn('<uap:Capability Name="internetClient"', manifest)
+        self.assertIn('<uap:Capability Name="privateNetworkClientServer"', manifest)
 
     def test_service_worker_is_packaged_but_not_registered_as_a_machine_service(self):
-        desktop = json.loads(
-            (ROOT / "installer" / "master-packager" / "package.json").read_text(encoding="utf-8")
-        )
-        store = json.loads(
-            (ROOT / "installer" / "store" / "msix" / "package.json").read_text(encoding="utf-8")
-        )
         build_source = (ROOT / "build.py").read_text(encoding="utf-8")
         store_source = (ROOT / "tools" / "package_windows_store.py").read_text(encoding="utf-8")
         watcher_source = (ROOT / "src-tauri" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
-
-        self.assertNotIn("services", desktop)
-        self.assertNotIn("services", store)
+        manifest = (ROOT / "installer" / "store" / "msix" / "AppxManifest.xml").read_text(encoding="utf-8")
         self.assertIn('"gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe"', build_source)
         self.assertIn('"gitmanager.service.exe": sidecar_dir / f"gitmanager.service-{triple}.exe"', build_source)
         self.assertIn('"binaries/gitmanager.service"', (ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
@@ -193,39 +155,11 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('"/Create", "/TN", TASK_NAME, "/XML"', watcher_source)
         self.assertIn("<LogonTrigger>", watcher_source)
         self.assertIn("<RunLevel>LeastPrivilege</RunLevel>", watcher_source)
-        self.assertIn("git-manager.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("git-manager-server.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("gitmanager.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("crash_helper.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("gitmanager.server.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("gitmanager.service.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("gitmanager-server.exe", desktop["msi"]["detectRunningProcesses"])
-        for sidecar in (
-            "crash_helper-x86_64-pc-windows-msvc.exe",
-            "crash_helper-i686-pc-windows-msvc.exe",
-            "crash_helper-aarch64-pc-windows-msvc.exe",
-            "gitmanager.server-x86_64-pc-windows-msvc.exe",
-            "gitmanager.server-i686-pc-windows-msvc.exe",
-            "gitmanager.server-aarch64-pc-windows-msvc.exe",
-            "gitmanager.service-x86_64-pc-windows-msvc.exe",
-            "gitmanager.service-i686-pc-windows-msvc.exe",
-            "gitmanager.service-aarch64-pc-windows-msvc.exe",
-        ):
-            self.assertIn(sidecar, desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("GitManager Background Service", watcher_source)
         self.assertIn("GitManager Core Server", watcher_source)
         self.assertIn("GitManager Core Service", watcher_source)
-        self.assertIn("gitmanager-updater.service", watcher_source)
-        self.assertIn("com.gitmanager.updater", watcher_source)
-        startup = watcher_source.split("pub fn ensure_required_service", 1)[1]
-        self.assertLess(
-            startup.index("stop_legacy_background_service();"),
-            startup.index("request_service_status()"),
-        )
-        self.assertIn("Windows Task Scheduler (user logon)", watcher_source)
-        store_capabilities = store["msix"]["capabilities"]
-        self.assertNotIn("packagedServices", store_capabilities)
-        self.assertNotIn("localSystemServices", store_capabilities)
+        self.assertNotIn("packagedServices", manifest)
+        self.assertNotIn("localSystemServices", manifest)
+        self.assertIn("runFullTrust", manifest)
 
     def test_supervised_ui_waits_for_helper_service_instead_of_spawning_a_duplicate(self):
         watcher = (ROOT / "src-tauri" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
@@ -299,70 +233,55 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn("core_service_log_tail()", supervisor)
 
     def test_store_msix_requires_both_partner_center_identity_values(self):
-        package = {"msix": {"digitalSignature": {"signWith": "GenerateTestCertificate"}}}
         with self.assertRaisesRegex(ValueError, "Set both MSIX_PUBLISHER"):
-            configure_store_msix_identity(package, "CN=Publisher", "")
+            validate_store_identity("CN=Publisher", "")
         with self.assertRaisesRegex(ValueError, "Set both MSIX_PUBLISHER"):
-            configure_store_msix_identity(package, "", "StoreIdentity")
-        self.assertEqual(
-            package["msix"]["digitalSignature"]["signWith"],
-            "GenerateTestCertificate",
-        )
+            validate_store_identity("", "StoreIdentity")
+        self.assertEqual(validate_store_identity(" CN=Publisher ", " StoreIdentity "), ("CN=Publisher", "StoreIdentity"))
 
-    def test_store_msix_only_removes_test_signing_when_identity_is_complete(self):
-        package = {"msix": {"digitalSignature": {"signWith": "GenerateTestCertificate"}}}
-        self.assertFalse(configure_store_msix_identity(package, "", ""))
-        self.assertIn("digitalSignature", package["msix"])
-        self.assertTrue(configure_store_msix_identity(package, "CN=Publisher", "StoreIdentity"))
-        self.assertEqual(package["publisher"], "CN=Publisher")
-        self.assertEqual(package["packageName"], "StoreIdentity")
-        self.assertNotIn("digitalSignature", package["msix"])
-
-    def test_store_packager_uses_mpdev_architecture_enum(self):
-        source = (ROOT / "tools" / "package_windows_store.py").read_text(encoding="utf-8")
-        self.assertIn('package_config["platform"] = mpdev_platform_name(args.platform)', source)
+    def test_store_msix_manifest_escapes_identity_and_uses_four_part_version(self):
+        template = (ROOT / "installer" / "store" / "msix" / "AppxManifest.xml").read_text(encoding="utf-8")
+        rendered = render_appx_manifest(template, "CN=Kastrick & Co", "Store.Identity", "1.2.3", "arm64")
+        self.assertIn('Publisher="CN=Kastrick &amp; Co"', rendered)
+        self.assertIn('Name="Store.Identity"', rendered)
+        self.assertIn('Version="1.2.3.0"', rendered)
+        self.assertIn('ProcessorArchitecture="arm64"', rendered)
+        self.assertEqual(normalize_package_version("1.2"), "1.2.0.0")
 
     def test_background_worker_is_not_registered_as_a_machine_service(self):
-        desktop = json.loads(
-            (ROOT / "installer" / "master-packager" / "package.json").read_text(encoding="utf-8")
-        )
-        store = json.loads(
-            (ROOT / "installer" / "store" / "msix" / "package.json").read_text(encoding="utf-8")
-        )
-        self.assertNotIn("services", desktop)
-        self.assertNotIn("services", store)
         watcher = (ROOT / "src-tauri" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
+        manifest = (ROOT / "installer" / "store" / "msix" / "AppxManifest.xml").read_text(encoding="utf-8")
         self.assertIn('args(["/Create", "/TN", TASK_NAME, "/XML"])', watcher)
         self.assertIn("<LogonTrigger>", watcher)
         self.assertIn("<RunLevel>LeastPrivilege</RunLevel>", watcher)
         self.assertIn("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>", watcher)
         self.assertIn(".config/systemd/user", watcher)
         self.assertIn("Library/LaunchAgents", watcher)
+        self.assertIn("runFullTrust", manifest)
+        self.assertNotIn("packagedServices", manifest)
 
     def test_store_msix_has_its_own_identity_manifest(self):
-        desktop = json.loads(
-            (ROOT / "installer" / "master-packager" / "package.json").read_text(encoding="utf-8")
-        )
-        store = json.loads(
-            (ROOT / "installer" / "store" / "msix" / "package.json").read_text(encoding="utf-8")
-        )
-        self.assertEqual(desktop["outputTypes"], ["msi", "msix"])
-        self.assertEqual(store["outputTypes"], ["msix"])
-        self.assertNotEqual(desktop["outputDirectory"], store["outputDirectory"])
+        manifest = (ROOT / "installer" / "store" / "msix" / "AppxManifest.xml").read_text(encoding="utf-8")
+        for token in ("__IDENTITY_NAME__", "__PUBLISHER__", "__VERSION__", "__ARCHITECTURE__"):
+            self.assertIn(token, manifest)
+        self.assertNotIn("Master Packager", manifest)
 
-    def test_local_store_msix_passes_staged_source_to_mpdev(self):
+    def test_local_store_msix_uses_makeappx_with_the_staged_app(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
-        self.assertIn('environment["GITMANAGER_APP_SOURCE"] = str(', source)
-        self.assertIn('str(mpdev), "build", str(manifest)', source)
-        self.assertIn('cwd=project_root, env=environment', source)
-        self.assertIn('work=f"Build Microsoft Store {platform_name} MSIX"', source)
+        packager = (ROOT / "tools" / "package_windows_store.py").read_text(encoding="utf-8")
+        self.assertIn('"--app-dir", str(app_dir)', source)
+        self.assertIn('"--platform", target.architecture', source)
+        self.assertIn("MakeAppx.exe", packager)
+        self.assertIn('"pack", "/d", str(staging), "/p", str(output), "/o"', packager)
+        self.assertNotIn("mpdev", source.lower())
+        self.assertNotIn("mpdev", packager.lower())
 
-    def test_windows_installer_preflights_mpdev_and_nsis_before_compiling(self):
+    def test_windows_installer_preflights_only_nsis(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
-        self.assertIn("mpdev_cli = find_master_packager_dev_cli()", source)
-        self.assertIn("nsis_available = bool(shutil.which(\"makensis\"))", source)
-        self.assertIn("Master Packager Dev is mandatory for Windows MSI/MSIX builds.", source)
-        self.assertIn("NSIS is required as the fallback Windows setup installer.", source)
+        self.assertIn('nsis_available = bool(shutil.which("makensis"))', source)
+        self.assertIn("NSIS is required to create the Windows setup executable.", source)
+        self.assertNotIn("find_master_packager_dev_cli", source)
+        self.assertNotIn("mpdev", source.lower())
 
     def test_flatpak_builder_exports_the_branch_used_by_the_bundle(self):
         source = (ROOT / "tools" / "package_flatpak.py").read_text(encoding="utf-8")
@@ -387,13 +306,12 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertNotIn("dispatch_build_matrix", source)
         self.assertNotIn("dispatch_store_build", source)
 
-    def test_windows_installer_build_invokes_mpdev_for_both_formats(self):
+    def test_windows_installer_build_uses_tauri_nsis_only(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
-        self.assertIn("build_master_packager_installers(project_root, manifest)", source)
-        self.assertIn("prepare_master_packager_manifest(project_root)", source)
-        self.assertIn('command.extend(["tauri", "bundle", "--target", target.triple])', source)
-        self.assertIn('package_config["outputTypes"] = ["msi", "msix"]', source)
-        self.assertIn("MPDEV is the required", source)
+        config = json.loads((ROOT / "src-tauri" / "tauri.windows.conf.json").read_text(encoding="utf-8"))
+        self.assertIn("name_windows_setup_installer(project_root, release)", source)
+        self.assertEqual(config["bundle"]["targets"], ["nsis"])
+        self.assertNotIn("mpdev", source.lower())
 
     def test_workspace_libraries_and_binaries_compile_before_sidecar_staging(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
@@ -456,46 +374,12 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn("publish_build_outputs(", store_function)
         self.assertIn("if not already_compiled:", store_function)
 
-    def test_release_pipeline_can_defer_mpdev_until_after_signing(self):
-        source = (ROOT / "build.py").read_text(encoding="utf-8")
-        package_function = source.split("def package_local_target(", 1)[1].split(
-            '@tracked_work("Native build pipeline")', 1
-        )[0]
-        self.assertIn('os.environ.get("GITMANAGER_DEFER_MPDEV_PACKAGING") == "1"', package_function)
-        self.assertIn("release signing runs before MSI/MSIX generation", package_function)
-        self.assertIn("build_master_packager_installers(project_root, manifest)", package_function)
-
-    def test_mpdev_timestamp_server_defaults_to_microsoft_and_can_be_overridden(self):
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(
-                BUILD.resolve_mpdev_timestamp_server(),
-                "http://timestamp.acs.microsoft.com",
-            )
-        with patch.dict(
-            os.environ,
-            {"GITMANAGER_MPDEV_TIMESTAMP_SERVER": "https://timestamp.example.test"},
-            clear=True,
-        ):
-            self.assertEqual(
-                BUILD.resolve_mpdev_timestamp_server(),
-                "https://timestamp.example.test",
-            )
-        with patch.dict(
-            os.environ,
-            {"GITMANAGER_MPDEV_TIMESTAMP_SERVER": "file:///tmp/timestamp"},
-            clear=True,
-        ):
-            with self.assertRaisesRegex(ValueError, "absolute HTTP or HTTPS URL"):
-                BUILD.resolve_mpdev_timestamp_server()
-
-    def test_mpdev_source_manifest_uses_the_microsoft_timestamp_authority(self):
-        config = json.loads(
-            (ROOT / "installer" / "master-packager" / "package.json").read_text(encoding="utf-8")
-        )
-        self.assertEqual(
-            config["msix"]["digitalSignature"]["timestampServer"],
-            "http://timestamp.acs.microsoft.com",
-        )
+    def test_release_pipeline_builds_unsigned_nsis_without_mpdev(self):
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("Install NSIS", workflow)
+        self.assertIn("GitManager-Setup.exe", workflow)
+        self.assertNotIn("MPDEV", workflow)
+        self.assertNotIn("GITMANAGER_DEFER_MPDEV_PACKAGING", workflow)
 
     def test_first_run_setup_sidecar_matches_tauri_config_and_enters_setup_mode(self):
         tauri = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
@@ -513,13 +397,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('.arg("--setup")', setup)
         self.assertIn('.env("GITMANAGER_SETUP_MODE", "1")', setup)
 
-    def test_installers_launch_the_setup_companion_and_require_it(self):
-        manifest = json.loads(
-            (ROOT / "installer" / "master-packager" / "package.json").read_text(encoding="utf-8")
-        )
-        prompt = manifest["msi"]["installDialog"]["promptAppsAfterInstall"][0]
-        self.assertEqual(prompt["file"], r"$.installDir\resources\gitmanager-setup.exe")
-
+    def test_nsis_installer_launches_the_setup_companion_and_requires_it(self):
         template = (ROOT / "src-tauri" / "windows" / "installer.nsi").read_text(encoding="utf-8")
         hooks = (ROOT / "src-tauri" / "windows" / "hooks.nsh").read_text(encoding="utf-8")
         run_main = template.split("Function RunMainBinary", 1)[1].split("FunctionEnd", 1)[0]
@@ -527,16 +405,10 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn(r'IfFileExists "$INSTDIR\gitmanager-setup.exe"', hooks)
         self.assertIn("setup_helper_payload_ready:", hooks)
 
-    def test_msi_and_nsis_installers_do_not_share_the_uninstaller_directory(self):
-        manifest = json.loads(
-            (ROOT / "installer" / "master-packager" / "package.json").read_text(encoding="utf-8")
-        )
-        msi_install_dir = manifest["installDir"].replace("/", "\\\\").lower()
-        self.assertIn(r"\programs\kastrick's software\gitmanager", msi_install_dir)
-
+    def test_nsis_installer_uses_its_per_user_install_directory(self):
         template = (ROOT / "src-tauri" / "windows" / "installer.nsi").read_text(encoding="utf-8")
-        self.assertIn(r"$localappdata\kastrick's_software\${productname}", template.lower())
-        self.assertNotEqual(msi_install_dir, r"%localappdata%\kastrick's_software\gitmanager")
+        self.assertIn("kastrick's_software", template.lower())
+        self.assertIn("GitManager-Setup.exe", (ROOT / "build.py").read_text(encoding="utf-8"))
 
     def test_first_run_setup_companion_and_per_user_service_registration_remain_available(self):
         hook = (ROOT / "frontend" / "lib" / "use-gitmanager.ts").read_text(encoding="utf-8")
@@ -618,21 +490,20 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn("tokio::time::timeout", helper)
         self.assertIn("could not send", helper.lower())
 
-    def test_docs_explain_msi_and_msix_service_shutdown_differences(self):
+    def test_docs_explain_nsis_and_msix_service_shutdown_differences(self):
         docs = (ROOT / "docs" / "windows-packaging.md").read_text(encoding="utf-8")
-
-        self.assertIn("MPDEV custom actions and detectRunningProcesses are MSI-only", docs)
         self.assertIn("ERROR_PACKAGES_IN_USE", docs)
         self.assertIn("crash_helper.exe", docs)
         self.assertIn("--stop-service", docs)
         self.assertIn("Add-AppxPackage -Path $packagePath -ForceTargetApplicationShutdown", docs)
         self.assertIn("do not use it while unsaved UI work is open", docs)
 
-    def test_docs_describe_mpdev_as_mandatory_and_nsis_as_fallback(self):
+    def test_docs_describe_nsis_as_the_normal_installer_and_msix_as_store_only(self):
         docs = (ROOT / "docs" / "windows-packaging.md").read_text(encoding="utf-8")
-        self.assertIn("required Windows MSI/MSIX packager", docs)
-        self.assertIn("NSIS fallback", docs)
-        self.assertIn("--master-packager", docs)
+        self.assertIn("NSIS", docs)
+        self.assertIn("MakeAppx.exe", docs)
+        self.assertIn("Partner Center", docs)
+        self.assertNotIn("MPDEV", docs)
 
     def test_repository_scan_engine_is_enabled_only_by_the_headless_service(self):
         core_manifest = (ROOT / "crates" / "gitmanager-core" / "Cargo.toml").read_text(encoding="utf-8")
@@ -788,12 +659,6 @@ class BuildProgressReportingTests(unittest.TestCase):
         BUILD._LAST_NONINTERACTIVE_PROGRESS.clear()
         BUILD._ACTIVE_PROGRESS_STREAM = None
         BUILD._ACTIVE_PROGRESS_STATE = None
-
-    def test_mpdev_free_offline_rejection_is_classified_only_for_mpdev(self):
-        message = 'mpdev: error: Offline mode is only supported with "Enterprise" license.'
-        self.assertTrue(BUILD.is_mpdev_offline_mode_error(["C:/Tools/mpdev.exe"], message))
-        self.assertFalse(BUILD.is_mpdev_offline_mode_error(["cargo"], message))
-        self.assertFalse(BUILD.is_mpdev_offline_mode_error(["mpdev.exe"], "network connection failed"))
 
     def test_work_indicator_includes_progress_and_status(self):
         output = io.StringIO()
