@@ -110,7 +110,6 @@ def main() -> int:
             resources / "crash_helper.exe",
             resources / "gitmanager.server.exe",
             resources / "gitmanager.service.exe",
-            resources / "gitmanager.service.exe",
             resources / "python" / "python.exe",
             tools_dir / cleaner.name,
         )
