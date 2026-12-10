@@ -18,22 +18,35 @@ ROOT = Path(__file__).resolve().parents[1]
 ARCHITECTURES = {"x64": "x64", "x86": "x86", "arm64": "arm64"}
 
 
-def validate_store_identity(publisher: str, identity_name: str) -> tuple[str, str]:
-    """Require the exact Partner Center publisher and package identity for Store uploads."""
-    publisher = publisher.strip()
-    identity_name = identity_name.strip()
-    if not publisher or not identity_name:
+def validate_store_identity(
+    publisher: str,
+    identity_name: str,
+    publisher_display_name: str,
+    display_name: str,
+) -> tuple[str, str, str, str]:
+    """Require package identity and display values exactly as reserved in Partner Center."""
+    values = (
+        publisher.strip(),
+        identity_name.strip(),
+        publisher_display_name.strip(),
+        display_name.strip(),
+    )
+    publisher, identity_name, publisher_display_name, display_name = values
+    if not all(values):
         raise ValueError(
-            "Set both MSIX_PUBLISHER and MSIX_IDENTITY_NAME using the exact values from Partner Center."
+            "Set MSIX_PUBLISHER, MSIX_IDENTITY_NAME, MSIX_PUBLISHER_DISPLAY_NAME and "
+            "MSIX_DISPLAY_NAME using the exact values from Partner Center."
         )
-    if "\n" in publisher or "\r" in publisher:
-        raise ValueError("MSIX_PUBLISHER must be a single-line Publisher distinguished name.")
+    if any("\\n" in value or "\\r" in value for value in values):
+        raise ValueError("MSIX identity and display values must be single-line strings.")
     if not re.fullmatch(r"[A-Za-z0-9.-]{1,50}", identity_name):
         raise ValueError(
             "MSIX_IDENTITY_NAME must be the Partner Center package identity name "
             "(1-50 letters, numbers, dots or hyphens; no spaces)."
         )
-    return publisher, identity_name
+    if len(publisher_display_name) > 256 or len(display_name) > 256:
+        raise ValueError("MSIX display names cannot exceed 256 characters.")
+    return publisher, identity_name, publisher_display_name, display_name
 
 
 def normalize_package_version(value: str) -> str:
@@ -51,16 +64,22 @@ def render_appx_manifest(
     template: str,
     publisher: str,
     identity_name: str,
+    publisher_display_name: str,
+    display_name: str,
     version: str,
     architecture: str,
 ) -> str:
-    """Fill the checked-in AppxManifest template with validated Store identity data."""
+    """Fill the checked-in AppxManifest template with validated Partner Center identity data."""
     if architecture not in ARCHITECTURES:
         raise ValueError(f"Unsupported MSIX processor architecture: {architecture}")
-    publisher, identity_name = validate_store_identity(publisher, identity_name)
+    publisher, identity_name, publisher_display_name, display_name = validate_store_identity(
+        publisher, identity_name, publisher_display_name, display_name
+    )
     values = {
         "__IDENTITY_NAME__": html.escape(identity_name, quote=True),
         "__PUBLISHER__": html.escape(publisher, quote=True),
+        "__PUBLISHER_DISPLAY_NAME__": html.escape(publisher_display_name, quote=True),
+        "__DISPLAY_NAME__": html.escape(display_name, quote=True),
         "__VERSION__": html.escape(normalize_package_version(version), quote=True),
         "__ARCHITECTURE__": ARCHITECTURES[architecture],
     }
@@ -168,9 +187,11 @@ def build_store_msix(app_dir: Path, output_dir: Path, architecture: str) -> Path
     if architecture not in ARCHITECTURES:
         raise ValueError(f"Unsupported MSIX processor architecture: {architecture}")
 
-    publisher, identity_name = validate_store_identity(
+    publisher, identity_name, publisher_display_name, display_name = validate_store_identity(
         os.environ.get("MSIX_PUBLISHER", ""),
         os.environ.get("MSIX_IDENTITY_NAME", ""),
+        os.environ.get("MSIX_PUBLISHER_DISPLAY_NAME", ""),
+        os.environ.get("MSIX_DISPLAY_NAME", ""),
     )
     config = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
     version = normalize_package_version(str(config.get("version", "")))
@@ -180,7 +201,15 @@ def build_store_msix(app_dir: Path, output_dir: Path, architecture: str) -> Path
 
     template_path = ROOT / "installer" / "store" / "msix" / "AppxManifest.xml"
     template = template_path.read_text(encoding="utf-8")
-    manifest = render_appx_manifest(template, publisher, identity_name, version, architecture)
+    manifest = render_appx_manifest(
+        template,
+        publisher,
+        identity_name,
+        publisher_display_name,
+        display_name,
+        version,
+        architecture,
+    )
     (staging / "AppxManifest.xml").write_text(manifest, encoding="utf-8")
 
     assets_script = ROOT / "tools" / "prepare_msix_assets.ps1"
