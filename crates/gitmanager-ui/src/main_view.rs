@@ -3,6 +3,7 @@ use crash_helper::EnqueueTaskRequest;
 use gitmanager_core::models::{PullPreview, RepositoryCommitPreview, WorktreeChange};
 use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
 use gpui_kit::component::{
+    h_flex, v_flex, StyledExt as _,
     ActiveTheme as _,
     button::Button,
     Selectable as _,
@@ -172,7 +173,8 @@ impl MainView {
             "pull" => "Pull remote changes",
             _ => "Git operation",
         }.to_string();
-        let progress = format!("Queueing {title.to_lowercase()} for {repo_name}…");
+        let progress_title = title.to_lowercase();
+        let progress = format!("Queueing {progress_title} for {repo_name}…");
         self.run_action(&progress, move || {
             let id = GitManagerServer::enqueue_task(EnqueueTaskRequest {
                 repo_name,
