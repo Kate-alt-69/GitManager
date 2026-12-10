@@ -136,7 +136,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Master Packager Dev version check failed." }
 
       - name: Install Rust Stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.0
 
       - name: Import optional Windows production signing certificate
         if: runner.os == 'Windows'
