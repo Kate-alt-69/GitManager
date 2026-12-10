@@ -190,7 +190,9 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('"gitmanager.server.exe"', store_source)
         self.assertIn('"gitmanager.service.exe"', store_source)
         self.assertIn('"gitmanager.service"', (ROOT / "tools" / "package_flatpak.py").read_text(encoding="utf-8"))
-        self.assertIn('"/SC", "ONLOGON"', watcher_source)
+        self.assertIn('"/Create", "/TN", TASK_NAME, "/XML"', watcher_source)
+        self.assertIn("<LogonTrigger>", watcher_source)
+        self.assertIn("<RunLevel>LeastPrivilege</RunLevel>", watcher_source)
         self.assertIn("git-manager.exe", desktop["msi"]["detectRunningProcesses"])
         self.assertIn("git-manager-server.exe", desktop["msi"]["detectRunningProcesses"])
         self.assertIn("gitmanager.exe", desktop["msi"]["detectRunningProcesses"])
@@ -330,8 +332,10 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertNotIn("services", desktop)
         self.assertNotIn("services", store)
         watcher = (ROOT / "src-tauri" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
-        self.assertIn('args(["/Create", "/SC", "ONLOGON",', watcher)
-        self.assertIn('args(["/RL", "LIMITED", "/F"])', watcher)
+        self.assertIn('args(["/Create", "/TN", TASK_NAME, "/XML"])', watcher)
+        self.assertIn("<LogonTrigger>", watcher)
+        self.assertIn("<RunLevel>LeastPrivilege</RunLevel>", watcher)
+        self.assertIn("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>", watcher)
         self.assertIn(".config/systemd/user", watcher)
         self.assertIn("Library/LaunchAgents", watcher)
 
@@ -547,7 +551,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn("service_control_lock_is_held()", windows_registration)
         self.assertLess(
             windows_registration.index("let service_already_running"),
-            windows_registration.index('args(["/Run", "/TN", task_name])'),
+            windows_registration.index('args(["/Run", "/TN", TASK_NAME])'),
         )
         self.assertIn("if !service_already_running", windows_registration)
 
@@ -666,7 +670,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('notification-storage = ["core-service"]', crash_helper_manifest)
         self.assertIn('preferences-storage = ["core-service"]', crash_helper_manifest)
         self.assertIn('archive-operations = ["repository-data", "dep:gitmanager-archive"]', crash_helper_manifest)
-        self.assertIn('features = ["account-storage", "repository-data", "notification-storage", "preferences-storage", "archive-operations", "provider-sync"]', service_manifest)
+        self.assertIn('features = ["account-storage", "repository-data", "notification-storage", "preferences-storage", "archive-operations", "provider-sync", "task-manager"]', service_manifest)
         self.assertIn("crash_helper::load_service_account_cache", desktop_source)
         self.assertIn("crash_helper::service_connect_git_account", desktop_source)
         self.assertNotIn("gitmanager_core::account_store::save_account(", desktop_source)
