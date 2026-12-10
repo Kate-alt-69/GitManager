@@ -54,7 +54,7 @@ jobs:
           python tools/test_build_environment.py
 
   windows-msix-smoke:
-    name: Build a synthetic unsigned Store MSIX
+    name: Build and verify a synthetic unsigned Store MSIX
     runs-on: windows-latest
     steps:
       - name: Check out GitManager
