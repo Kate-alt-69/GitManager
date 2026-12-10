@@ -145,6 +145,7 @@ jobs:
             if (-not ($imported | Where-Object { $_.Thumbprint -eq $expected })) {
               throw "The imported PFX does not contain WINDOWS_SIGNING_THUMBPRINT."
             }
+            "WINDOWS_SIGNING_READY=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           } finally {
             Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
           }
@@ -177,8 +178,9 @@ jobs:
           $missing = @($required | Where-Object { -not (Test-Path -LiteralPath $_) })
           if ($missing.Count -gt 0) { throw "Windows release payload is incomplete: $($missing -join ', ')" }
 
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_THUMBPRINT)) {
-            Write-Host "::notice::No production signing certificate configured. Leaving the NSIS installer and app payload unsigned."
+          if ($env:WINDOWS_SIGNING_READY -ne "1") {
+            Write-Host "::notice::A complete production signing certificate is not configured. Leaving the NSIS installer and app payload unsigned."
+            exit 0
           } else {
             foreach ($target in $required) {
               & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "tools/sign_windows_file.ps1" -FilePath $target
@@ -187,7 +189,7 @@ jobs:
           }
 
       - name: Verify NSIS signature when production signing is configured
-        if: runner.os == 'Windows' && vars.WINDOWS_SIGNING_THUMBPRINT != ''
+        if: runner.os == 'Windows' && env.WINDOWS_SIGNING_READY == '1'
         shell: pwsh
         run: |
           $kits = Join-Path "${env:ProgramFiles(x86)}" "Windows Kits\10\bin"
