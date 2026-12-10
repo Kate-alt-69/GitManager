@@ -242,15 +242,22 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn("spawn_blocking(crash_helper::request_service_status)", status_command)
 
     def test_ui_watchdog_heartbeat_runs_on_the_webview_event_loop(self):
-        runtime = (ROOT / "frontend" / "components" / "gitmanager-app.tsx").read_text(encoding="utf-8")
+        app_shell = (ROOT / "frontend" / "components" / "gitmanager-app.tsx").read_text(encoding="utf-8")
+        if "Keep the WebView heartbeat wired to crash_helper" in app_shell:
+            runtime_owner = app_shell.split("export function GitManagerApp(", 1)[1]
+            heartbeat_effect = runtime_owner.split(
+                "// Keep the WebView heartbeat wired to crash_helper so UI freezes are detected.",
+                1,
+            )[1].split("const git = useGitManager();", 1)[0]
+        else:
+            # The stacked packaging branch predates the UI refactor that moved
+            # this hook out of runtime-bridge.tsx and into GitManagerApp.
+            runtime_bridge = (ROOT / "frontend" / "lib" / "runtime-bridge.tsx").read_text(encoding="utf-8")
+            runtime_owner = runtime_bridge.split("export function GitManagerRuntime(", 1)[1]
+            heartbeat_effect = runtime_owner
         app = (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
 
-        runtime_app = runtime.split("export function GitManagerApp(", 1)[1]
-        heartbeat_effect = runtime_app.split(
-            "// Keep the WebView heartbeat wired to crash_helper so UI freezes are detected.",
-            1,
-        )[1].split("const git = useGitManager();", 1)[0]
-        self.assertIn("useGitManager();", runtime_app)
+        self.assertIn("useGitManager()", runtime_owner)
         self.assertIn('invoke("report_ui_heartbeat")', heartbeat_effect)
         self.assertIn("window.setInterval(reportHeartbeat, 3000)", heartbeat_effect)
         self.assertIn("window.clearInterval(heartbeat)", heartbeat_effect)
