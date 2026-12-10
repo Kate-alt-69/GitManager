@@ -268,8 +268,7 @@ fn systemd_quote(value: &str) -> String {
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('%', "%%")
-        .replace('
-', "");
+        .replace('\\n', "");
     format!("\"{escaped}\"")
 }
 
