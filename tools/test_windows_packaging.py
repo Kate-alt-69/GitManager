@@ -454,6 +454,9 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("Install NSIS", workflow)
         self.assertIn("GitManager-Setup.exe", workflow)
+        self.assertIn("WINDOWS_SIGNING_READY=1", workflow)
+        self.assertIn("$env:WINDOWS_SIGNING_READY -ne \"1\"", workflow)
+        self.assertIn("env.WINDOWS_SIGNING_READY == '1'", workflow)
         self.assertNotIn("MPDEV", workflow)
         self.assertNotIn("GITMANAGER_DEFER_MPDEV_PACKAGING", workflow)
 
