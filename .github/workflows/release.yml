@@ -222,7 +222,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$distDir/installer", "$distDir/app" | Out-Null
           Copy-Item -Path "$profileDir/bundle/nsis/*" -Destination "$distDir/installer" -Recurse -Force
           Copy-Item -Path "$profileDir/gitmanager.exe" -Destination "$distDir/app" -Force
-          foreach ($name in @("gitm.exe", "gitmanager-setup.exe", "crash_helper.exe", "gitmanager.server.exe", "gitmanager.service.exe", "GitManager-Setup.exe")) {
+          foreach ($name in @("gitm.exe", "gitmanager-setup.exe", "crash_helper.exe", "gitmanager.server.exe", "gitmanager.service.exe")) {
             $source = Join-Path $profileDir $name
             if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination "$distDir/app" -Force }
           }
