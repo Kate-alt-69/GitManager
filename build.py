@@ -1999,24 +1999,13 @@ def detect_installed_toolchains_sorted() -> List[Tuple[str, Tuple[int, int, int]
     return items
 
 
-def relax_cargo_toml_rust_version(cargo_toml: Path) -> None:
-    """Legacy helper retained for compatibility with older build-script callers."""
-    if not cargo_toml.is_file():
-        return
-    content = cargo_toml.read_text(encoding="utf-8")
-    updated = re.sub(r'(?m)^rust-version\s*=\s*"[^"]+"\s*\n?', "", content)
-    if updated != content:
-        cargo_toml.write_text(updated, encoding="utf-8")
-        log_info(f"Adapted {cargo_toml.name} to allow building with your installed Rust compiler.")
-
-
 def check_and_resolve_rust(project_root: Path) -> Optional[str]:
     """
-    Checks if `rustc` and `cargo` are installed.
-    - If a different version than RECOMMENDED_RUST_VERSION is installed, logs the difference
-      and uses the version that is ALREADY installed on the system.
-    - Returns an optional `+toolchain` arg if switching to another already-installed rustup
-      toolchain is needed, or "" to use the default installed `cargo`/`rustc`.
+    Requires Rust 1.100.0 or newer.
+    - Reuses the active compiler when it meets the minimum.
+    - Selects another already-installed rustup toolchain when the active one is too old.
+    - Fails with an install command rather than trying an incompatible compiler.
+    - Returns an optional `+toolchain` argument when switching to an installed toolchain.
     """
     log_work("Rust toolchain", "1/3", "WORKING", "Locating rustc, cargo and installed rustup toolchains...")
     ensure_cargo_in_path()
