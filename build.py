@@ -2895,6 +2895,7 @@ def build_local_store_package(
                 has_cargo_tauri=has_cargo_tauri,
                 release=release,
                 bundle=False,
+                ui_backend="tauri",
             )
             if result != 0:
                 return result
@@ -3734,6 +3735,7 @@ def main() -> int:
                 has_cargo_tauri=has_cargo_tauri,
                 release=is_release,
                 bundle=False,
+                ui_backend=args.ui,
             )
             results.append((target, result))
             if result == 0:
