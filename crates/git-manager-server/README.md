@@ -1,13 +1,13 @@
-# gitmanager.service
+# gitmanager.server
 
-The standalone background service owns repository indexing, TaskManager, notifications, preferences, and repository operations. The GPUI application connects through one authenticated local IPC session shared by Main and Mini.
+The standalone background server owns repository indexing, TaskManager, notifications, preferences, and repository operations. The GPUI application connects through one authenticated local IPC session shared by Main and Mini.
 
 ## Startup
 
 The per-user supervisor starts the service in IPC mode:
 
 ```text
-gitmanager.service --ipc -connect=<pid>-<build-time-SHA>-<path-to-main-binary>
+gitmanager.server --ipc -connect=<pid>-<build-time-SHA>-<path-to-main-binary>
 ```
 
 - `--ipc` enables the local Named Pipe (Windows) or Unix-domain socket control endpoint.
