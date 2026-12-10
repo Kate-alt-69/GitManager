@@ -395,14 +395,31 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('package_config["outputTypes"] = ["msi", "msix"]', source)
         self.assertIn("MPDEV is the required", source)
 
-    def test_workspace_libraries_and_binaries_compile_before_sidecar_staging(self):
+    def test_gpui_build_is_package_scoped_and_builds_all_runtime_binaries(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
         sidecar_builder = source.split("def build_gitm_sidecar(", 1)[1].split(
             '@tracked_work("Rust target components")', 1
         )[0]
-        self.assertIn('command.extend(["build", "--workspace", "--lib", "--bins"])', sidecar_builder)
+        self.assertIn('if ui_backend == "gpui":', sidecar_builder)
+        self.assertIn('"gitmanager-ui"', sidecar_builder)
+        self.assertIn('"-p", "gitmanager-ui"', sidecar_builder)
+        self.assertIn('"-p", "gitmanager-server"', sidecar_builder)
+        self.assertIn('else:\n            command.extend(["--workspace", "--lib", "--bins"])', sidecar_builder)
         for binary in ("gitm", "gitmanager-setup", "crash_helper", "gitmanager-server"):
             self.assertIn(binary, sidecar_builder)
+
+    def test_gpui_is_the_default_app_backend_and_publishes_as_gitmanager(self):
+        source = (ROOT / "build.py").read_text(encoding="utf-8")
+        parser = source.split("def main() -> int:", 1)[1]
+        publish = source.split("def publish_build_outputs(", 1)[1].split(
+            '@tracked_work("Package local target")', 1
+        )[0]
+        self.assertIn('choices=["gpui", "tauri"]', parser)
+        self.assertIn('default="gpui"', parser)
+        self.assertIn('default="app"', parser)
+        self.assertIn('f"gitmanager-ui{suffix}"', publish)
+        self.assertIn('"ui": ui_backend', publish)
+        self.assertIn('ui_backend="gpui"', source)
 
     def test_installer_pipeline_compiles_every_selected_target_before_packaging(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
