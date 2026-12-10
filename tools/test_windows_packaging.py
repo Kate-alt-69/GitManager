@@ -351,7 +351,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
             '@tracked_work("Store package build")', 1
         )[0]
         self.assertIn('command.extend(["tauri", "bundle", "--target", target.triple])', bundle_helper)
-        self.assertIn("build_master_packager_installers(project_root, manifest)", package_function)
+        self.assertNotIn("build_master_packager_installers", package_function)
+        self.assertIn("stage_windows_app_payload(project_root, toolchain_arg, release)", package_function)
         self.assertIn("name_windows_setup_installer(project_root, release)", package_function)
 
     def test_windows_installer_pass_restores_target_python_before_bundling(self):
