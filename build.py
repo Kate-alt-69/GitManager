@@ -2523,7 +2523,6 @@ def build_gitm_sidecar(
                 "-p", "gitmanager-setup",
                 "-p", "crash-helper",
                 "-p", "gitmanager-server",
-                "--lib",
                 "--bins",
             ])
         else:
