@@ -900,11 +900,6 @@ def stage_windows_mpdev_package(
 
     target_dir = cargo_target_root(project_root)
     profile_dir = target_profile_dir(project_root, release=release)
-    main_exe = profile_dir / ("gitmanager-ui.exe" if ui_backend == "gpui" else "gitmanager.exe")
-    if not main_exe.is_file():
-        log_err(f"Windows desktop executable is missing: {main_exe}")
-        return 1
-
     try:
         triple = resolve_rust_target_triple(toolchain_arg)
     except RuntimeError as error:
@@ -916,6 +911,15 @@ def stage_windows_mpdev_package(
         if ui_backend == "tauri"
         else target_dir / "gitmanager-sidecars" / triple
     )
+    main_exe = (
+        sidecar_dir / f"gitmanager-ui-{triple}.exe"
+        if ui_backend == "gpui"
+        else profile_dir / "gitmanager.exe"
+    )
+    if not main_exe.is_file():
+        log_err(f"Windows desktop executable is missing: {main_exe}")
+        return 1
+
     sidecars = {
         "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
         "gitmanager-setup.exe": sidecar_dir / f"gitmanager-setup-{triple}.exe",
@@ -3083,7 +3087,7 @@ def publish_build_outputs(
         missing = []
         for name in names:
             source = (
-                profile_dir / f"gitmanager-ui{suffix}"
+                sidecar_dir / f"gitmanager-ui-{target.triple}{suffix}"
                 if name == f"gitmanager{suffix}" and ui_backend == "gpui"
                 else profile_dir / name
             )
