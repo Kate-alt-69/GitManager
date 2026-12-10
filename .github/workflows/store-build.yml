@@ -47,7 +47,7 @@ jobs:
         run: |
           ruby -e "require 'yaml'; %w[.github/workflows/store-build.yml .github/workflows/release.yml installer/flatpak/com.gitmanager.desktop.yml].each { |path| YAML.parse_file(path) }"
 
-      - name: Run architecture and Windows packaging tests
+      - name: Run architecture, NSIS and MakeAppx packaging tests
         run: |
           python tools/test_build_targets.py
           python tools/test_windows_packaging.py
