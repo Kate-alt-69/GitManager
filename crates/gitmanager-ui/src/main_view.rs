@@ -11,7 +11,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     Root,
 };
-use gpui_kit::{AppContext as _, *};
+use gpui_kit::{AppContext as _, Styled as _, *};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
