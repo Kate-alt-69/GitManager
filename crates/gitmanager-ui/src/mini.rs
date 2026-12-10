@@ -91,7 +91,7 @@ impl MiniSurface {
 impl Render for MiniSurface {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.workspace.read(cx).clone();
-        let mut content = v_flex().size_full().overflow_y_scroll().gap_3().p_4();
+        let mut content = v_flex().size_full().overflow_y_scrollbar().gap_3().p_4();
         content = content.child(
             h_flex()
                 .items_center()
