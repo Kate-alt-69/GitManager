@@ -1,4 +1,4 @@
-use gitmanager_ui::{main_view::MainView, mini::MiniSurface, service::{WorkspaceHandle, WorkspaceStore}};
+use gitmanager_ui::{main_view::MainView, mini::MiniSurface, server::{WorkspaceHandle, WorkspaceStore}};
 use gpui_kit::component::Root;
 use gpui_kit::{AppContext as _, *};
 use std::ffi::OsString;
