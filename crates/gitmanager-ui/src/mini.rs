@@ -6,7 +6,7 @@ use gpui_kit::component::{
     button::Button,
     Root,
 };
-use gpui_kit::{AppContext as _, *};
+use gpui_kit::{AppContext as _, Styled as _, *};
 
 pub struct MiniSurface {
     workspace: Entity<WorkspaceStore>,
