@@ -242,14 +242,18 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn("spawn_blocking(crash_helper::request_service_status)", status_command)
 
     def test_ui_watchdog_heartbeat_runs_on_the_webview_event_loop(self):
-        runtime = (ROOT / "frontend" / "lib" / "runtime-bridge.tsx").read_text(encoding="utf-8")
+        runtime = (ROOT / "frontend" / "components" / "gitmanager-app.tsx").read_text(encoding="utf-8")
         app = (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
 
-        runtime_bridge = runtime.split("export function GitManagerRuntime(", 1)[1]
-        self.assertIn("useGitManager();", runtime_bridge)
-        self.assertIn('invoke("report_ui_heartbeat")', runtime_bridge)
-        self.assertIn("window.setInterval(reportHeartbeat, 3000)", runtime_bridge)
-        self.assertIn("window.clearInterval(heartbeat)", runtime_bridge)
+        runtime_app = runtime.split("export function GitManagerApp(", 1)[1]
+        heartbeat_effect = runtime_app.split(
+            "// Keep the WebView heartbeat wired to crash_helper so UI freezes are detected.",
+            1,
+        )[1].split("const git = useGitManager();", 1)[0]
+        self.assertIn("useGitManager();", runtime_app)
+        self.assertIn('invoke("report_ui_heartbeat")', heartbeat_effect)
+        self.assertIn("window.setInterval(reportHeartbeat, 3000)", heartbeat_effect)
+        self.assertIn("window.clearInterval(heartbeat)", heartbeat_effect)
 
         heartbeat_command = app.split("async fn report_ui_heartbeat", 1)[1].split(
             "fn resume_background_service", 1
