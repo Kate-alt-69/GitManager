@@ -1,6 +1,6 @@
-# GitManager Core Service packaging
+# GitManager Core Server packaging
 
-GitManager's `gitmanager.service` executable is the **required independent per-user data engine**, not a machine-wide Windows Service. `crash_helper` starts it before launching the desktop UI, monitors its process and authenticated health endpoint, and restarts it after an unexpected exit. The service is launched outside the UI's kill-on-close Job Object so it survives normal UI shutdown and uses the signed-in user's permissions. Direct debug launches without the supervisor retain a fallback readiness/start path in the Tauri host.
+GitManager's `gitmanager.server` executable is the **required independent per-user data engine**, not a machine-wide Windows Service. `crash_helper` starts it before launching the desktop UI, monitors its process and authenticated health endpoint, and restarts it after an unexpected exit. The service is launched outside the UI's kill-on-close Job Object so it survives normal UI shutdown and uses the signed-in user's permissions. Direct debug launches without the supervisor retain a fallback readiness/start path in the Tauri host.
 
 ## Why this distinction matters
 
@@ -18,13 +18,13 @@ The OS logon-registration option also runs it as the signed-in user:
 
 ## Upgrade migration from the legacy worker
 
-The first launch of the required core service checks its reported service generation. A generation-less response is treated as the PR #9 legacy worker, not as a ready core service. Before starting the replacement, GitManager removes the old per-user startup registration and stops the old executable:
+The first launch of the required core server checks its reported service generation. A generation-less response is treated as the PR #9 legacy worker, not as a ready core server. Before starting the replacement, GitManager removes the old per-user startup registration and stops the old executable:
 
-- Windows Task Scheduler task: `GitManager Background Service`; process: `git-manager-service.exe`
+- Windows Task Scheduler task: `GitManager Background Server`; process: `git-manager-server.exe`
 - Linux systemd user unit: `gitmanager-updater.service`
 - macOS LaunchAgent: `com.gitmanager.updater`
 
-The Windows installer also closes the old `git-manager.exe` and `git-manager-service.exe` processes before replacing files. This prevents an old worker from retaining the shared service lock or continuing duplicate repository watches and notifications after an upgrade.
+The Windows installer also closes the old `git-manager.exe` and `git-manager-server.exe` processes before replacing files. This prevents an old worker from retaining the shared service lock or continuing duplicate repository watches and notifications after an upgrade.
 
 ## Repository workspace ownership
 
@@ -34,7 +34,7 @@ The service control listener has a hard cap of eight concurrent requests. This k
 
 ## Repository read ownership
 
-The required service performs Git repository overview reads, paginated commit-history traversal and individual commit-detail calculations. The Tauri command layer forwards those requests over the authenticated protocol-v4 local socket (Windows Named Pipe or Unix Domain Socket) and deserializes the result for the UI. Commit-history requests are bounded to 100 results maximum (the UI requests 50 at a time); branch and text filters execute in the service process.
+The required service performs Git repository overview reads, paginated commit-history traversal and individual commit-detail calculations. The Tauri command layer forwards those requests over the authenticated protocol-v4 local socket (Windows Named Pipe or Unix Domain Socket) and deserializes the result for the UI. Commit-history requests are bounded to 100 results maximum (the UI requests 50 at a time); branch and text filters execute in the server process.
 
 ## Preferences and repository inventory
 
@@ -44,11 +44,11 @@ Repository discovery, indexing, the authoritative index snapshot and index gener
 
 ## Account provider synchronization
 
-GitHub CLI identity detection and GitHub/GitLab repository synchronization run in `gitmanager.service`. The Tauri process forwards the provider request over authenticated IPC and displays the returned account/repository summary. Personal access tokens are request-only values: the service uses them in memory for the HTTPS request, marks authorization headers sensitive, and does not store them in account metadata or logs. The persisted account record contains only non-secret provider identity and repository cache data. GitHub CLI credentials remain managed by the user's `gh` installation.
+GitHub CLI identity detection and GitHub/GitLab repository synchronization run in `gitmanager.server`. The Tauri process forwards the provider request over authenticated IPC and displays the returned account/repository summary. Personal access tokens are request-only values: the service uses them in memory for the HTTPS request, marks authorization headers sensitive, and does not store them in account metadata or logs. The persisted account record contains only non-secret provider identity and repository cache data. GitHub CLI credentials remain managed by the user's `gh` installation.
 
 ## Repository-local preferences
 
-Per-repository settings are stored in the repository's `.git/info/gitmanager-settings.json` file. Reads, legacy fallback from the previous global preferences entry, validation, backup recovery and writes all run in `gitmanager.service` through authenticated IPC. The Tauri host no longer opens the working tree with libgit2 for settings operations and does not own the repository settings file.
+Per-repository settings are stored in the repository's `.git/info/gitmanager-settings.json` file. Reads, legacy fallback from the previous global preferences entry, validation, backup recovery and writes all run in `gitmanager.server` through authenticated IPC. The Tauri host no longer opens the working tree with libgit2 for settings operations and does not own the repository settings file.
 
 ## Archive operations
 
@@ -64,7 +64,7 @@ The top-right Notifications popover supports All/Unread filters, per-item open/r
 
 ## Native runtime monitoring and idle behavior
 
-The Tauri host owns one lightweight native monitor thread. It watches the repository-index and notification-history generation stamps and emits Tauri events when those files change. It checks the authenticated core-service endpoint every five seconds and reports the native host heartbeat every three seconds to crash_helper. `crash_helper` separately polls the service process and health endpoint; service exits and restart failures are recorded with a bounded tail of `data/GitManager/log/service.log` in its incident records. The React/WebView frontend subscribes to these events rather than polling on intervals.
+The Tauri host owns one lightweight native monitor thread. It watches the repository-index and notification-history generation stamps and emits Tauri events when those files change. It checks the authenticated core-service endpoint every five seconds and reports the native host heartbeat every three seconds to crash_helper. `crash_helper` separately polls the server process and health endpoint; service exits and restart failures are recorded with a bounded tail of `data/GitManager/log/service.log` in its incident records. The React/WebView frontend subscribes to these events rather than polling on intervals.
 
 The monitor does not scan repository roots, enumerate Git history or query provider APIs. Those operations remain service/feature work and are started only when requested. The commit-history view loads 50 results per request through the shared Git history API; opening a repository overview loads branch metadata and HEAD without walking the history.
 
@@ -91,13 +91,13 @@ On Windows this is under `%LOCALAPPDATA%\\kastrick's_software\\data\\GitManager`
 
 The repository index is an atomic, versioned snapshot at `repo/metadata/index.json`. Existing working copies and their `.git` directories remain the source of truth; GitManager does not duplicate those repositories into its data directory.
 
-Account identity metadata and cached provider repository lists are stored separately under `account/metadata` and `account/git_data`. Account reads/writes and GitHub/GitLab provider synchronization run in `gitmanager.service` over authenticated protocol-v4 local IPC. The desktop forwards one connect request; an optional personal access token is used in memory for that provider request only, is never written to account metadata/cache or service logs, and GitHub CLI credentials remain managed by `gh`. On a later launch, cached identities are shown as cached until the user reconnects.
+Account identity metadata and cached provider repository lists are stored separately under `account/metadata` and `account/git_data`. Account reads/writes and GitHub/GitLab provider synchronization run in `gitmanager.server` over authenticated protocol-v4 local IPC. The desktop forwards one connect request; an optional personal access token is used in memory for that provider request only, is never written to account metadata/cache or service logs, and GitHub CLI credentials remain managed by `gh`. On a later launch, cached identities are shown as cached until the user reconnects.
 
 ## Windows MSI and MSIX
 
-The Windows desktop and Store package payloads include `gitmanager.service.exe` alongside the other application binaries. Packaging the executable does not mean registering it with the Windows Service Control Manager.
+The Windows desktop and Store package payloads include `gitmanager.server.exe` alongside the other application binaries. Packaging the executable does not mean registering it with the Windows Service Control Manager.
 
-**Do not add this worker to MPDEV's top-level `services[]` definition.** MPDEV's Windows-service definition defaults to `LocalSystem`; its other built-in accounts are `LocalService` and `NetworkService`. None is the interactive user's profile. The MSI is deliberately per-user, and installing an always-on privileged service whose executable lives in that user's install tree would create an unsafe privilege boundary. Its NSIS upgrade/uninstall hooks stop the current user's detached helper and service only after the desktop has exited, release sidecar file locks before replacement/deletion, and remove the optional `GitManager Core Service` logon task only on a true uninstall (not an update). The post-install hook verifies that both `crash_helper.exe` and `gitmanager.service.exe` are present alongside the bundled Python runtime.
+**Do not add this worker to MPDEV's top-level `services[]` definition.** MPDEV's Windows-service definition defaults to `LocalSystem`; its other built-in accounts are `LocalService` and `NetworkService`. None is the interactive user's profile. The MSI is deliberately per-user, and installing an always-on privileged service whose executable lives in that user's install tree would create an unsafe privilege boundary. Its NSIS upgrade/uninstall hooks stop the current user's detached helper and service only after the desktop has exited, release sidecar file locks before replacement/deletion, and remove the optional `GitManager Core Server` logon task only on a true uninstall (not an update). The post-install hook verifies that both `crash_helper.exe` and `gitmanager.server.exe` are present alongside the bundled Python runtime.
 
 Keep the current per-user Task Scheduler registration for MSI as an optional sign-in action. Validate that registration, shutdown, uninstall and upgrade behavior on a clean Windows machine.
 
@@ -107,11 +107,11 @@ A future genuine machine-wide Windows service would need a separate design: a pr
 
 ## Linux packages and Flatpak
 
-For native DEB/RPM packages, ship a systemd **user** unit with the distro package and expose optional sign-in registration through GitManager's settings. The unit targets the installed `gitmanager.service` binary and runs as the user. It must not be a system-wide root service.
+For native DEB/RPM packages, ship a systemd **user** unit with the distro package and expose optional sign-in registration through GitManager's settings. The unit targets the installed `gitmanager.server` binary and runs as the user. It must not be a system-wide root service.
 
-Flatpak is a separate case. `/app/bin/gitmanager.service` exists inside the application's sandbox, not as a host executable path. A host systemd user manager cannot be given that path as a normal host `ExecStart`. A Flatpak-specific user unit would need to invoke the installed app through the host's Flatpak command, for example `flatpak run --command=gitmanager.service com.gitmanager.desktop`, and GitManager would need a narrowly justified way to request user-systemd control from inside the sandbox. Flatpak filters D-Bus access by default, so this permission and the resulting Flathub review must be tested rather than assumed.
+Flatpak is a separate case. `/app/bin/gitmanager.server` exists inside the application's sandbox, not as a host executable path. A host systemd user manager cannot be given that path as a normal host `ExecStart`. A Flatpak-specific user unit would need to invoke the installed app through the host's Flatpak command, for example `flatpak run --command=gitmanager.server com.gitmanager.desktop`, and GitManager would need a narrowly justified way to request user-systemd control from inside the sandbox. Flatpak filters D-Bus access by default, so this permission and the resulting Flathub review must be tested rather than assumed.
 
-The desktop launches `gitmanager.service` within the Flatpak sandbox while it is open. Detached sign-in startup remains dependent on the host systemd/Flatpak integration and must not be advertised as production-ready until the host invocation and minimal sandbox permissions are verified.
+The desktop launches `gitmanager.server` within the Flatpak sandbox while it is open. Detached sign-in startup remains dependent on the host systemd/Flatpak integration and must not be advertised as production-ready until the host invocation and minimal sandbox permissions are verified.
 
 ## macOS
 
