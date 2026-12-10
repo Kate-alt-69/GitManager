@@ -44,6 +44,59 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         config = json.loads((ROOT / "src-tauri" / "tauri.windows.conf.json").read_text(encoding="utf-8"))
         self.assertEqual(config["bundle"]["targets"], ["nsis"])
 
+    def test_windows_bundle_cleanup_removes_stale_msi_and_old_nsis_outputs(self):
+        with tempfile.TemporaryDirectory(prefix="gitmanager-nsis-clean-") as temporary:
+            profile = Path(temporary) / "release"
+            stale_nsis = profile / "bundle" / "nsis" / "GitManager_0.9.0_x64-setup.exe"
+            stale_msi = profile / "bundle" / "msi" / "GitManager_0.9.0_x64_en-US.msi"
+            stale_nsis.parent.mkdir(parents=True)
+            stale_msi.parent.mkdir(parents=True)
+            stale_nsis.write_bytes(b"old installer")
+            stale_msi.write_bytes(b"old MSI")
+            target = BUILD.BuildTarget("windows", "x64", "x86_64-pc-windows-msvc")
+            with patch.object(BUILD, "target_profile_dir", return_value=profile):
+                result = BUILD.clear_windows_bundle_output(Path(temporary), target, True)
+            self.assertEqual(result, 0)
+            self.assertFalse((profile / "bundle").exists())
+
+    def test_windows_setup_installer_is_renamed_not_duplicated(self):
+        with tempfile.TemporaryDirectory(prefix="gitmanager-nsis-name-") as temporary:
+            profile = Path(temporary) / "release"
+            output = profile / "bundle" / "nsis"
+            output.mkdir(parents=True)
+            source = output / "GitManager_1.2.3_x64-setup.exe"
+            source.write_bytes(b"x" * (1024 * 1024))
+            stale = output / "GitManager-Setup.exe"
+            stale.write_bytes(b"stale")
+            target = Path(temporary)
+            with (
+                patch.object(BUILD.platform, "system", return_value="Windows"),
+                patch.object(BUILD, "target_profile_dir", return_value=profile),
+            ):
+                result = BUILD.name_windows_setup_installer(target, True)
+            self.assertIsNotNone(result)
+            self.assertEqual(result.name, "GitManager-Setup.exe")
+            self.assertTrue(result.is_file())
+            self.assertFalse(source.exists())
+            self.assertEqual(
+                [path.name for path in output.glob("*-setup.exe")],
+                ["GitManager-Setup.exe"],
+            )
+
+    def test_windows_setup_installer_rejects_a_stale_stable_name_without_fresh_tauri_output(self):
+        with tempfile.TemporaryDirectory(prefix="gitmanager-nsis-stale-") as temporary:
+            profile = Path(temporary) / "release"
+            output = profile / "bundle" / "nsis"
+            output.mkdir(parents=True)
+            stale = output / "GitManager-Setup.exe"
+            stale.write_bytes(b"x" * (1024 * 1024))
+            with (
+                patch.object(BUILD.platform, "system", return_value="Windows"),
+                patch.object(BUILD, "target_profile_dir", return_value=profile),
+            ):
+                result = BUILD.name_windows_setup_installer(Path(temporary), True)
+            self.assertIsNone(result)
+
     def test_sidecar_staging_uses_the_selected_cross_compile_target(self):
         with patch.dict(os.environ, {"CARGO_BUILD_TARGET": "i686-pc-windows-msvc"}):
             self.assertEqual(BUILD.resolve_rust_target_triple(""), "i686-pc-windows-msvc")
