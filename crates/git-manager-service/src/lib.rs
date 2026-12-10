@@ -17,6 +17,7 @@ pub mod archive {
 pub mod process_utils;
 pub mod archive_watcher;
 pub mod background_service;
+pub mod pull_request_monitor;
 pub mod watcher_service;
 pub mod windows_scm;
 
