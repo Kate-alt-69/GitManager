@@ -969,6 +969,29 @@ def stage_windows_mpdev_package(project_root: Path, toolchain_arg: str, release:
 
 
 
+def resolve_build_sha(project_root: Path) -> str:
+    """Resolve one commit identity shared by the desktop app and every sidecar."""
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(project_root),
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        candidate = completed.stdout.strip().lower()
+        if re.fullmatch(r"[0-9a-f]{40}", candidate):
+            return candidate
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    supplied = os.environ.get("GITMANAGER_BUILD_SHA", "").strip().lower()
+    return supplied if re.fullmatch(r"[0-9a-f]{40}", supplied) else "development"
+
+
 def target_profile_dir(project_root: Path, release: bool = True) -> Path:
     root = cargo_target_root(project_root)
     triple = os.environ.get("CARGO_BUILD_TARGET", "").strip()
@@ -2185,7 +2208,7 @@ def resolve_rust_target_triple(toolchain_arg: str) -> str:
 
 
 
-WORKSPACE_BUILD_CACHE_SCHEMA = 1
+WORKSPACE_BUILD_CACHE_SCHEMA = 2
 
 
 def workspace_build_input_files(project_root: Path) -> List[Path]:
@@ -2252,7 +2275,7 @@ def workspace_build_fingerprint(
         "environment": {
             key: value
             for key, value in sorted(os.environ.items())
-            if key.startswith(("CARGO_", "RUST"))
+            if key.startswith(("CARGO_", "RUST")) or key == "GITMANAGER_BUILD_SHA"
             or key in {
                 "CC", "CXX", "AR", "LINKER", "PATH", "LIB", "INCLUDE",
                 "VCToolsInstallDir", "WindowsSdkDir", "SDKROOT",
@@ -2486,21 +2509,10 @@ def build_gitm_sidecar(
     }
     cache_hit = False
     if fingerprint and not force_rebuild:
+        # Only reuse outputs accompanied by a cache manifest created after a
+        # successful build with this exact commit identity. Untracked Cargo
+        # outputs may contain sidecars compiled from a different Git revision.
         cache_hit = workspace_build_cache_matches(cache_path, fingerprint, artifacts)
-        if not cache_hit:
-            # On the first run with this feature, reuse the current outputs from
-            # a recent successful Cargo build instead of forcing one more compile.
-            cache_hit = adopt_existing_workspace_build(
-                project_root,
-                fingerprint,
-                build_inputs,
-                artifacts,
-                binary_triple,
-                profile,
-                cache_path,
-            )
-            if cache_hit:
-                log_ok("Adopted the existing Cargo outputs into the verified build cache.")
 
     if force_rebuild:
         log_info("Forced Rust rebuild requested; ignoring the workspace build cache.")
@@ -3386,6 +3398,7 @@ def main() -> int:
     if args.refresh_engine_source:
         os.environ["GITMANAGER_ENGINE_REFRESH"] = "1"
     project_root = Path(__file__).resolve().parent
+    os.environ["GITMANAGER_BUILD_SHA"] = resolve_build_sha(project_root)
     os.environ["CARGO_TARGET_DIR"] = str(project_root / "build" / ".rcache")
 
     if args.store_target and args.mode not in ("build", "setup-build-tools"):
