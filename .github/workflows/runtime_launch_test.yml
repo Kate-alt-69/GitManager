@@ -51,7 +51,7 @@ jobs:
             libfuse2 xvfb xauth dbus-x11 time
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.0
 
       - name: Validate build-script syntax and target selectors
         run: |
