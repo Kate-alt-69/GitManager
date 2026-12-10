@@ -420,6 +420,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('f"gitmanager-ui{suffix}"', publish)
         self.assertIn('"ui": ui_backend', publish)
         self.assertIn('ui_backend="gpui"', source)
+        self.assertIn('app_package = "gitmanager-ui" if ui_backend == "gpui" else "git-manager"', source)
 
     def test_installer_pipeline_compiles_every_selected_target_before_packaging(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
