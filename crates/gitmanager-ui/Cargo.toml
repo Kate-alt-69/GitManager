@@ -11,7 +11,7 @@ name = "gitmanager-ui"
 path = "src/main.rs"
 
 [dependencies]
-gpui-kit = "=0.13.0"
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
 crash-helper = { path = "../crash-helper", features = ["account-storage", "repository-data", "notification-storage", "preferences-storage", "task-manager"] }
 gitmanager-core = { path = "../gitmanager-core" }
 serde = "1.0"
