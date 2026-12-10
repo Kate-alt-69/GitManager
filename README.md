@@ -199,7 +199,7 @@ On Windows, `py build.py --build='windows(10,x64)' --type=installer` prepares th
 build/dist/windows-x64/installer/GitManager-Setup.exe
 ```
 
-The NSIS installer can be built unsigned. A trusted Authenticode certificate is optional for public releases; without one, Windows may show the usual unknown-publisher or SmartScreen warning. MSI and MPDEV are not part of the normal Windows build.
+The NSIS installer can be built unsigned. A trusted Authenticode certificate is optional for public releases; without one, Windows may show the usual unknown-publisher or SmartScreen warning. The normal Windows build creates no MSI.
 
 The Microsoft Store package is a separate output. Set `MSIX_PUBLISHER` and `MSIX_IDENTITY_NAME` to the exact values from Partner Center, then run:
 
