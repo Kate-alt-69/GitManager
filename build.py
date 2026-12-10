@@ -5,7 +5,7 @@ Supports Windows 10 & 11, Linux, and macOS. The frontend is compiled with Node.j
 
 Features:
 1. Checks if Rust (`rustc` and `cargo`) is installed across PATH and `~/.cargo/bin`.
-2. Compares the installed Rust version against the workspace baseline (`1.88.0` required by the current filesystem watcher):
+2. Requires Rust 1.100.0 or newer for the GPUI Kit 0.13 dependency graph.
    - If a different version is already installed (whether newer, custom/nightly, or older),
      it automatically adapts and uses the ALREADY INSTALLED Rust toolchain on the machine
      instead of failing or forcing a toolchain re-download.
@@ -56,7 +56,7 @@ try:
 except ModuleNotFoundError:
     from setup_build_environment import setup_build_environment
 
-RECOMMENDED_RUST_VERSION = (1, 88, 0)
+RECOMMENDED_RUST_VERSION = (1, 100, 0)
 RECOMMENDED_TAURI_CRATE_VERSION = (2, 0, 0)
 
 
@@ -2000,7 +2000,7 @@ def detect_installed_toolchains_sorted() -> List[Tuple[str, Tuple[int, int, int]
 
 
 def relax_cargo_toml_rust_version(cargo_toml: Path) -> None:
-    """Ensures `rust-version` in Cargo.toml never blocks an already-installed older Rust compiler."""
+    """Legacy helper retained for compatibility with older build-script callers."""
     if not cargo_toml.is_file():
         return
     content = cargo_toml.read_text(encoding="utf-8")
@@ -2039,9 +2039,9 @@ def check_and_resolve_rust(project_root: Path) -> Optional[str]:
     installed_ver = parse_semver(rustc_out)
 
     if not installed_ver:
-        log_warn(f"Could not parse exact semver from `{rustc_out}`, proceeding with installed compiler.")
-        log_work("Rust toolchain", "3/3", "DONE", "Proceeding with the installed compiler.")
-        return ""
+        log_err(f"Could not verify the installed Rust version from `{rustc_out}`.")
+        log_work("Rust toolchain", "3/3", "FAILED", "Could not verify the Rust compiler version.")
+        return None
 
     rec_str = format_semver(RECOMMENDED_RUST_VERSION)
     inst_str = format_semver(installed_ver)
@@ -2073,12 +2073,16 @@ def check_and_resolve_rust(project_root: Path) -> Optional[str]:
             )
             return f"+{tc_name}"
 
-    log_warn(
-        f"No newer toolchain installed locally; adapting build to use your already-installed Rust {inst_str}."
+    log_err(
+        f"Rust {inst_str} is too old for GPUI Kit 0.13. GitManager requires Rust {rec_str} or newer."
     )
-    relax_cargo_toml_rust_version(project_root / "src-tauri" / "Cargo.toml")
-    log_work("Rust toolchain", "3/3", "DONE", f"Proceeding with installed Rust {inst_str}.")
-    return ""
+    if shutil.which("rustup"):
+        log_info(f"Install the required toolchain with: rustup toolchain install {rec_str}")
+        log_info(f"Then retry with: cargo +{rec_str} --version (or set it as your rustup default).")
+    else:
+        log_info(f"Install Rust {rec_str} or newer from https://rustup.rs, then reopen this terminal.")
+    log_work("Rust toolchain", "3/3", "FAILED", "Installed Rust is below the required minimum.")
+    return None
 
 
 @tracked_work("Tauri CLI setup")
