@@ -5278,7 +5278,7 @@ pub fn run_helper_from_args() -> i32 {
         run_supervisor(arguments.into_iter().skip(1).collect())
     } else if arguments.first().is_some_and(|argument| matches!(argument.to_string_lossy().as_ref(), "--supervise-server" | "--supervise-service")) {
         run_service_supervisor(arguments.into_iter().skip(1).collect())
-    } else if arguments.first().is_some_and(|argument| argument.to_string_lossy() == "--stop-service") {
+    } else if arguments.first().is_some_and(|argument| matches!(argument.to_string_lossy().as_ref(), "--stop-server" | "--stop-service")) {
         run_stop_service_command()
     } else {
         2
