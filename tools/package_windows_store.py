@@ -37,7 +37,7 @@ def validate_store_identity(
             "Set MSIX_PUBLISHER, MSIX_IDENTITY_NAME, MSIX_PUBLISHER_DISPLAY_NAME and "
             "MSIX_DISPLAY_NAME using the exact values from Partner Center."
         )
-    if any("\\n" in value or "\\r" in value for value in values):
+    if any("\n" in value or "\r" in value for value in values):
         raise ValueError("MSIX identity and display values must be single-line strings.")
     if not re.fullmatch(r"[A-Za-z0-9.-]{1,50}", identity_name):
         raise ValueError(
