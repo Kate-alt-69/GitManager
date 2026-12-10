@@ -131,7 +131,7 @@ jobs:
       - name: Check the desktop backend and all sidecar dependencies
         run: cargo check --locked --workspace --all-targets
 
-      - name: Check crash-helper service features independently
+      - name: Check crash-helper server feature sets
         shell: bash
         run: |
           for feature in async-ipc account-storage repository-data notification-storage preferences-storage archive-operations provider-sync task-manager; do
