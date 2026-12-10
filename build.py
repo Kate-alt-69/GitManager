@@ -958,8 +958,8 @@ def stage_windows_mpdev_package(
             raise FileNotFoundError("Bundled CPython runtime is incomplete: " + ", ".join(missing_python))
         shutil.copytree(python_source, resources / "python", dirs_exist_ok=True)
 
-        # Fail closed before MPDEV if any packaged executable or the private
-        # interpreter is missing or empty. No machine-wide Python is used.
+        # Fail closed before publishing or packaging if any executable or the
+        # private interpreter is missing or empty. No machine-wide Python is used.
         required = [
             "gitmanager.exe",
             *(f"resources/{name}" for name in sidecars),
