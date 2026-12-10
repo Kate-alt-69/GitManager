@@ -52,6 +52,8 @@ Set these environment variables in the same PowerShell session using the exact v
 ```powershell
 $env:MSIX_PUBLISHER = "CN=Your exact Partner Center publisher"
 $env:MSIX_IDENTITY_NAME = "YourPartnerCenterIdentityName"
+$env:MSIX_PUBLISHER_DISPLAY_NAME = "Your Partner Center publisher display name"
+$env:MSIX_DISPLAY_NAME = "Your reserved Store app name"
 py build.py --store=msix
 ```
 
