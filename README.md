@@ -59,9 +59,9 @@ Windows installer builds automatically use MPDEV for both MSI and MSIX; Tauri's 
 
 ## 2. GitManager Core Server & Notifications
 
-Implemented in `crates/git-manager-server/src/background_service.rs`, `crates/git-manager-server/src/archive_watcher.rs`, `crates/gitmanager-core/src/scanner.rs`, `crates/gitmanager-core/src/git_info.rs`, `crates/gitmanager-core/src/notification_center.rs` and `crates/gitmanager-core/src/storage.rs`. The required `gitmanager.server` process owns repository discovery, the persisted local repository index, scheduled remote checks, archive watchers and notification history. The desktop UI starts it on demand and waits for an authenticated readiness handshake before enabling the workspace. The scan engine is compiled only into the service through the `scan-engine` Cargo feature; the Tauri executable reads the shared persisted-index API and does not link the directory-walking module.
+Implemented in `crates/git-manager-server/src/background_service.rs`, `crates/git-manager-server/src/archive_watcher.rs`, `crates/gitmanager-core/src/scanner.rs`, `crates/gitmanager-core/src/git_info.rs`, `crates/gitmanager-core/src/notification_center.rs` and `crates/gitmanager-core/src/storage.rs`. The required `gitmanager.server` process owns repository discovery, the persisted local repository index, scheduled remote checks, archive watchers and notification history. The desktop UI starts it on demand and waits for an authenticated readiness handshake before enabling the workspace. The scan engine is compiled only into the server through the `scan-engine` Cargo feature; the Tauri executable reads the shared persisted-index API and does not link the directory-walking module.
 
-- **Service lifecycle**:
+- **Server lifecycle**:
   - **Windows 10 & 11**: Runs as the signed-in user. Optional sign-in startup registers a current-user Task Scheduler task named `GitManager Core Server`; this is deliberately **not** a Windows Service Control Manager service and does not appear in Services.msc. The process is `gitmanager.server.exe`.
   - **Linux**: Runs as the signed-in user. Optional sign-in startup registers `~/.config/systemd/user/gitmanager-core.service`.
   - **macOS**: Runs as the signed-in user. Optional sign-in startup registers `~/Library/LaunchAgents/com.gitmanager.core.plist`.
@@ -84,7 +84,7 @@ Implemented in `crates/git-manager-server/src/background_service.rs`, `crates/gi
     .cache/
     notifications/
     ```
-  - The desktop UI and service share this disk layout. Repository scans write the index to `repo/metadata/index.json`; Git working trees themselves remain at their original user-selected locations.
+  - The desktop UI and server share this disk layout. Repository scans write the index to `repo/metadata/index.json`; Git working trees themselves remain at their original user-selected locations.
 
 - **Task Center & Notifications**:
   - Task Center and Notifications open as compact, mutually exclusive popovers at the top-right of the app.
@@ -177,7 +177,7 @@ Per-repository Auto Update and unattended Keep Remote Clean / Commit Clean autom
 
 ### Per-repository Auto Update
 
-Local repositories expose an **Auto Update** preference in their inspector. When enabled, the in-app watcher and standalone OS service may fast-forward that repository automatically only when the working tree is clean and the local branch has no commits missing from the remote. GitManager uses fast-forward-only update semantics; dirty or divergent repositories remain manual notifications. The background watcher uses the scan roots saved during first-run setup.
+Local repositories expose an **Auto Update** preference in their inspector. When enabled, the in-app watcher and standalone OS server may fast-forward that repository automatically only when the working tree is clean and the local branch has no commits missing from the remote. GitManager uses fast-forward-only update semantics; dirty or divergent repositories remain manual notifications. The background watcher uses the scan roots saved during first-run setup.
 
 Keep Remote Clean and Commit Clean remain separate follow-up features; they are not presented as active automation controls in this build.
 
