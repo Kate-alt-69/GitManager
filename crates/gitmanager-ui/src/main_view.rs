@@ -34,7 +34,7 @@ impl Page {
 
     fn description(self) -> &'static str {
         match self {
-            Self::Repositories => "Local repositories indexed by the background service.",
+            Self::Repositories => "Local repositories indexed by the background server.",
             Self::Activity => "Git operations, notifications, and reversible history.",
             Self::Accounts => "Saved provider identities and cached repository access.",
             Self::Settings => "Application behavior and background-server preferences.",
@@ -564,7 +564,7 @@ impl MainView {
                 .p_3()
                 .border_1()
                 .border_color(cx.theme().border)
-                .child(div().font_medium().child("Background service unavailable"))
+                .child(div().font_medium().child("Background server unavailable"))
                 .child(div().text_sm().child(error.clone()));
         }
         if let Some(snapshot) = &store.snapshot {
@@ -586,7 +586,7 @@ impl MainView {
                 .child(div().font_medium().child(format!("Server · {state}")))
                 .child(div().text_sm().child(snapshot.server.message.clone()));
         }
-        div().p_3().child("Waiting for service state")
+        div().p_3().child("Waiting for server state")
     }
 
     fn render_repository_workspace(&mut self, repo_path: String, has_remote: bool, cx: &mut Context<Self>) -> Div {
