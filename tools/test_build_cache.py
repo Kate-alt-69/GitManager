@@ -64,7 +64,7 @@ class WorkspaceBuildCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="gitmanager-rust-cache-") as temporary:
             root = Path(temporary)
             artifacts = []
-            for name in ("gitm.exe", "gitmanager-setup.exe", "crash_helper.exe", "gitmanager.service.exe"):
+            for name in ("gitm.exe", "gitmanager-setup.exe", "crash_helper.exe", "gitmanager.server.exe"):
                 artifact = root / name
                 artifact.write_bytes((name + "-binary").encode("utf-8"))
                 artifacts.append((artifact, name))
@@ -103,7 +103,7 @@ class WorkspaceBuildCacheTests(unittest.TestCase):
 
             source = root / "src-tauri" / "src" / "main.rs"
             artifacts = []
-            for name in ("gitm.exe", "gitmanager-setup.exe", "crash_helper.exe", "gitmanager.service.exe"):
+            for name in ("gitm.exe", "gitmanager-setup.exe", "crash_helper.exe", "gitmanager.server.exe"):
                 artifact = profile_dir / name
                 artifact.write_bytes((name + "-binary").encode("utf-8"))
                 artifacts.append((artifact, name))
@@ -139,7 +139,7 @@ class WorkspaceBuildCacheTests(unittest.TestCase):
             fingerprint_dir.mkdir(parents=True)
             (fingerprint_dir / "cargo-fingerprint").write_text("present", encoding="utf-8")
             artifacts = []
-            for name in ("gitm.exe", "gitmanager-setup.exe", "crash_helper.exe", "gitmanager.service.exe"):
+            for name in ("gitm.exe", "gitmanager-setup.exe", "crash_helper.exe", "gitmanager.server.exe"):
                 artifact = profile_dir / name
                 artifact.write_bytes((name + "-binary").encode("utf-8"))
                 artifacts.append((artifact, name))
