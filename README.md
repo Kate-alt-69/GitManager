@@ -4,7 +4,7 @@
 
 ![GitManager logo](frontend/static/image/git-managar-orange_default-black.png)
 
-**GitManager** is a **free, open-source** cross-platform Rust desktop application for local Git repositories, remote provider accounts, commit history and background repository updates. It is released under the **Apache License 2.0**. No subscription, paid tier or account is required to use the app. It uses top-and-bottom tab navigation with no permanent sidebar. The Repositories page is the local-machine homepage; GitHub/GitLab account repositories live separately under Accounts. The current Tauri 2 shell is the portable host while the Windows-specific wl_ui hosting contract is prepared for its upcoming WinUI 3 / Win32 backends.
+**GitManager** is a **free, open-source** cross-platform Rust desktop application for local Git repositories, remote provider accounts, commit history and background repository updates. It is released under the **Apache License 2.0**. No subscription, paid tier or account is required to use the app. It uses top-and-bottom tab navigation with no permanent sidebar. The Repositories page is the local-machine homepage; GitHub/GitLab account repositories live separately under Accounts. The current desktop UI is the native GPUI + GPUI Kit application. Tauri remains available as an opt-in legacy WebView host while the native GPUI installer and OS-integration work is completed.
 
 ---
 
@@ -34,32 +34,33 @@ Run the interactive target selector and press Enter to build every architecture 
 # Interactive local architecture selection; Enter = all locally supported architectures
 py build.py
 
-# Check installed Rust/Tauri/OS dependencies only
+# Check installed Rust and OS dependencies
 py build.py deps
 
-# Run in development mode
+# Run the native GPUI application in development mode
 py build.py dev
 
-# Build an exact local target
-py build.py --build='windows(10,x64)' --type=installer
-py build.py --build='windows(11,x86)' --type=app
-py build.py --build='linux(x64)' --type=app
-py build.py --build='linux(armv7)' --type=installer
+# Build a native GPUI app payload (default UI and output type)
+py build.py --build='windows(10,x64)'
+py build.py --build='linux(x64)'
 
-# Build store packages locally on their native OS
-py build.py --store=flatpak  # Linux
-py build.py --store=msix     # Windows
+# Legacy Tauri installer path (explicit opt-in)
+py build.py --ui=tauri --build='windows(10,x64)' --type=installer
+
+# Store packages remain on the legacy Tauri payload for now
+py build.py --ui=tauri --store=flatpak  # Linux
+py build.py --ui=tauri --store=msix     # Windows
 ```
 
 The `all` selection means all architectures supported by the current host OS. A Windows machine will not attempt to compile a macOS app or Linux package. The build script does not dispatch builds to GitHub Actions. See [docs/build-matrix.md](docs/build-matrix.md) for supported architectures and local toolchain requirements.
 
-Windows installer builds automatically use MPDEV for both MSI and MSIX; Tauri's NSIS setup remains the fallback. See [docs/windows-packaging.md](docs/windows-packaging.md). Flatpak and Microsoft Store packaging are separate local streams; Linux Homebrew remains deferred. See [docs/store-packaging.md](docs/store-packaging.md).
+The GPUI app payload is the default build output. Installer and Store packaging still use the explicit legacy Tauri backend until the GPUI packaging path is implemented; do not use those legacy installers as evidence of the GPUI app. See [docs/build-matrix.md](docs/build-matrix.md).
 
 ---
 
 ## 2. GitManager Core Server & Notifications
 
-Implemented in `crates/git-manager-server/src/background_service.rs`, `crates/git-manager-server/src/archive_watcher.rs`, `crates/gitmanager-core/src/scanner.rs`, `crates/gitmanager-core/src/git_info.rs`, `crates/gitmanager-core/src/notification_center.rs` and `crates/gitmanager-core/src/storage.rs`. The required `gitmanager.server` process owns repository discovery, the persisted local repository index, scheduled remote checks, archive watchers and notification history. The desktop UI starts it on demand and waits for an authenticated readiness handshake before enabling the workspace. The scan engine is compiled only into the server through the `scan-engine` Cargo feature; the Tauri executable reads the shared persisted-index API and does not link the directory-walking module.
+Implemented in `crates/git-manager-server/src/background_service.rs`, `crates/git-manager-server/src/archive_watcher.rs`, `crates/gitmanager-core/src/scanner.rs`, `crates/gitmanager-core/src/git_info.rs`, `crates/gitmanager-core/src/notification_center.rs` and `crates/gitmanager-core/src/storage.rs`. The required `gitmanager.server` process owns repository discovery, the persisted local repository index, scheduled remote checks, archive watchers and notification history. The GPUI desktop UI starts it on demand and waits for an authenticated readiness handshake before enabling the workspace. The scan engine is compiled only into the server through the `scan-engine` Cargo feature; the desktop UI reads the shared persisted-index API and does not link the directory-walking module.
 
 - **Server lifecycle**:
   - **Windows 10 & 11**: Runs as the signed-in user. Optional sign-in startup registers a current-user Task Scheduler task named `GitManager Core Server`; this is deliberately **not** a Windows Service Control Manager service and does not appear in Services.msc. The process is `gitmanager.server.exe`.
@@ -155,7 +156,7 @@ Add --include-virtualenvs to include validated Python environments. --include-wi
 
 A repository can add a .gitmanager-cleanignore file at its root with one relative path or glob pattern per line to exclude cleanup candidates for that repository. Existing .gitignore rules are reported in the preview, and remote cleanup appends a clearly marked GitManager-managed block to .gitignore only when it actually removes tracked generated outputs. Existing user-authored ignore rules are preserved.
 
-The Windows setup installer includes a pinned, checksum-verified CPython 3.14.10 embeddable runtime as an app-local resource. The NSIS post-install hook runs after the installer has extracted the application files and verifies that the private interpreter starts successfully. GitManager launches that bundled runtime without opening a console window; it does not install Python machine-wide or modify PATH. Development builds can prepare the same runtime with `python build.py prepare-runtime`. Linux and macOS use an installed Python 3.10+ interpreter for cleaner operations. Python remains isolated to the Developer Cleaner; the desktop app itself is Rust/Tauri.
+The Windows setup installer includes a pinned, checksum-verified CPython 3.14.10 embeddable runtime as an app-local resource. The NSIS post-install hook runs after the installer has extracted the application files and verifies that the private interpreter starts successfully. GitManager launches that bundled runtime without opening a console window; it does not install Python machine-wide or modify PATH. Development builds can prepare the same runtime with `python build.py prepare-runtime`. Linux and macOS use an installed Python 3.10+ interpreter for cleaner operations. Python remains isolated to the Developer Cleaner; the desktop app itself is Rust/GPUI.
 
 
 ---
@@ -193,7 +194,7 @@ The hook requires Python 3.10 or newer. GitManager installs only into the reposi
 
 ## 6. Windows production installer and signing
 
-On Windows, `py build.py --build='windows(10,x64)' --type=installer` prepares the architecture-matched private CPython runtime, builds GitManager and its sidecars, then uses **Master Packager Dev (MPDEV) as the required MSI/MSIX packager**. Tauri creates the NSIS setup executable as the fallback:
+On Windows, the default `py build.py --build='windows(10,x64)'` builds the GPUI app and its sidecars into `build/dist/windows-x64/app`. The legacy Tauri installer route is explicit: `py build.py --ui=tauri --build='windows(10,x64)' --type=installer`. That legacy route prepares the architecture-matched private CPython runtime and uses the Tauri/MPDEV packaging pipeline:
 
     build/.rcache/x86_64-pc-windows-msvc/release/bundle/nsis/GitManager-Setup.exe
     build/.rcache/windows-installers/*.msi
@@ -205,7 +206,7 @@ The build also creates a separate first-run helper alongside the native binaries
 
     build/.rcache/x86_64-pc-windows-msvc/release/GitManager-Setup.exe
 
-That helper is bundled into the installed app as a Tauri sidecar. It is a tiny, dependency-free Rust launcher; it does not replace or duplicate Tauri. On first launch, the main Tauri app hands its executable path to the helper. The helper relaunches that same Tauri app with `--setup`, so the actual workspace wizard is still rendered by GitManager's Tauri UI/runtime. The helper is built for every supported OS: `GitManager-Setup.exe` on Windows and `GitManager-Setup` on Linux/macOS. The same first-run flow asks for the main repository folder, supports additional scan roots, and then continues into GitManager. If the sidecar is unavailable in a development build, the in-process wizard remains as a fallback.
+That helper is bundled into the app as a runtime sidecar. It is a tiny, dependency-free Rust launcher. On first launch, the main app hands its executable path to the helper. The helper relaunches that same app with `--setup`, so the workspace wizard is rendered by the active desktop UI. The helper is built for every supported OS: `GitManager-Setup.exe` on Windows and `GitManager-Setup` on Linux/macOS. The same first-run flow asks for the main repository folder, supports additional scan roots, and then continues into GitManager. If the sidecar is unavailable in a development build, the in-process wizard remains as a fallback.
 
 The Windows installer copies the private CPython runtime after application files have been extracted. It lives under the current user's GitManager data directory and is used only by the bundled Developer Cleaner. It does not install Python machine-wide or modify PATH.
 
@@ -323,7 +324,7 @@ See [docs/archive-storage.md](docs/archive-storage.md).
 
 ## Next.js Engine frontend
 
-GitManager keeps its native Rust/Tauri backend. Its frontend is compiled as a static Next.js export using the Generation 3 source from [Kastrick8/nextjs-engine](https://github.com/Kastrick8/nextjs-engine/tree/main-3).
+The legacy Tauri frontend is compiled as a static Next.js export using the Generation 3 source from [Kastrick8/nextjs-engine](https://github.com/Kastrick8/nextjs-engine/tree/main-3).
 
 The build does **not** install the published npm package. Before a frontend build, `tools/nextjs_engine_source.py` queries the Engine repository's `main-3` branch and selects the newest reachable commit whose Engine runtime CI, cross-browser CI, CodeQL, and code-quality checks have all completed successfully. That source archive is downloaded into `.cache/nextjs-engine/`, then built with the Engine compiler and Next.js. The resolved SHA and required CI evidence are written to `workspace/out/engine-source.json` for build provenance; no Engine commit is hard-coded in GitManager.
 
@@ -335,5 +336,5 @@ GitManager now uses a React App Router interface styled around GitHub's dark wor
 
 The Engine's own `app/` routes are development and integration fixtures. They remain untouched in `.cache/nextjs-engine/source/app/`. GitManager overlays its tracked `frontend/app/` pages only into the separate `.cache/nextjs-engine/workspace/app/` build copy. The workspace keeps the rest of the Engine repository root—including `src/`, `scripts/`, `tests/`, `examples/`, `docs/`, root configuration and the original package manifest—so Engine tooling and development tests are not lost.
 
-The React UI calls the existing Tauri commands directly; the Rust backend, background server, Git scanner, archive engine, provider integrations and cleaner remain native. The previous `ui/` files are retained as legacy references during the migration but are not the frontend bundled by Tauri.
+The legacy React UI calls the existing Tauri commands directly; the Rust backend, background server, Git scanner, archive engine, provider integrations and cleaner remain native. The GPUI application is the default desktop UI and does not bundle the Next.js frontend.
 
