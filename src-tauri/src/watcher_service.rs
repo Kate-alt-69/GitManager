@@ -712,11 +712,12 @@ pub fn register_os_background_service(app_handle: AppHandle) -> Result<String, S
 
 	#[cfg(target_os = "windows")]
 	{
-		const TASK_NAME: &str = "GitManager Core Service";
+		const TASK_NAME: &str = "GitManager Core Server";
+		const LEGACY_TASK_NAME: &str = "GitManager Core Service";
 		const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 		const RUN_VALUE: &str = "GitManagerCoreService";
 
-		// Clean up the legacy PR #9 Windows SCM service name if present.
+		// Remove the previous Task Scheduler name so upgrades do not leave a stale task.\n\t\tlet _ = hidden_command("schtasks.exe").args(["/End", "/TN", LEGACY_TASK_NAME]).output();\n\t\tlet _ = hidden_command("schtasks.exe").args(["/Delete", "/TN", LEGACY_TASK_NAME, "/F"]).output();\n\n\t\t// Clean up the legacy PR #9 Windows SCM service name if present.
 		let _ = hidden_command("sc.exe").args(["stop", "GitManagerUpdateSvc"]).output();
 		let _ = hidden_command("sc.exe").args(["delete", "GitManagerUpdateSvc"]).output();
 
@@ -732,7 +733,7 @@ pub fn register_os_background_service(app_handle: AppHandle) -> Result<String, S
 			r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>GitManager per-user background repository, watcher, and archive service.</Description>
+    <Description>GitManager per-user background repository, watcher, and archive server.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -813,7 +814,7 @@ pub fn register_os_background_service(app_handle: AppHandle) -> Result<String, S
 					.output();
 			}
 			return Ok(format!(
-				"Registered GitManager Core Service via Windows Task Scheduler (unlimited runtime, battery-safe) at {}.",
+				"Registered GitManager Core Server via Windows Task Scheduler (unlimited runtime, battery-safe) at {}.",
 				service_exe.display()
 			));
 		}
@@ -844,13 +845,13 @@ pub fn register_os_background_service(app_handle: AppHandle) -> Result<String, S
 				detail.into_owned()
 			};
 			return Err(format!(
-				"Could not register GitManager Core Service for Windows sign-in: {}",
+				"Could not register GitManager Core Server for Windows sign-in: {}",
 				detail.trim()
 			));
 		}
 
 		return Ok(format!(
-			"Registered GitManager Core Service via Windows User Startup (HKCU Run) at {}.",
+			"Registered GitManager Core Server via Windows User Startup (HKCU Run) at {}.",
 			service_exe.display()
 		));
 	}
@@ -1018,7 +1019,7 @@ pub fn is_os_service_registered() -> (bool, String) {
 			return (true, "Windows Service (SCM)".to_string());
 		}
 		if hidden_command("schtasks.exe")
-			.args(["/Query", "/TN", "GitManager Core Service"])
+			.args(["/Query", "/TN", "GitManager Core Server"])
 			.output()
 			.map(|out| out.status.success())
 			.unwrap_or(false)
@@ -1068,10 +1069,10 @@ pub fn unregister_os_background_service() -> Result<String, String> {
 	#[cfg(target_os = "windows")]
 	{
 		let _ = hidden_command("schtasks.exe")
-			.args(["/End", "/TN", "GitManager Core Service"])
+			.args(["/End", "/TN", "GitManager Core Server"])
 			.output();
 		let _ = hidden_command("schtasks.exe")
-			.args(["/Delete", "/TN", "GitManager Core Service", "/F"])
+			.args(["/Delete", "/TN", "GitManager Core Server", "/F"])
 			.output();
 		let _ = hidden_command("reg.exe")
 			.args([
@@ -1088,7 +1089,7 @@ pub fn unregister_os_background_service() -> Result<String, String> {
 		let _ = hidden_command("sc.exe")
 			.args(["delete", "GitManagerCoreService"])
 			.output();
-		return Ok("Removed GitManager Core Service Windows startup registration.".to_string());
+		let _ = hidden_command("schtasks.exe").args(["/End", "/TN", "GitManager Core Service"]).output();\n\t\tlet _ = hidden_command("schtasks.exe").args(["/Delete", "/TN", "GitManager Core Service", "/F"]).output();\n\t\treturn Ok("Removed GitManager Core Server Windows startup registration.".to_string());
 	}
 
 	#[cfg(target_os = "linux")]
