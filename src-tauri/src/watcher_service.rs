@@ -268,7 +268,8 @@ fn systemd_quote(value: &str) -> String {
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('%', "%%")
-        .replace('\n', "");
+        .replace('
+', "");
     format!("\"{escaped}\"")
 }
 
@@ -527,13 +528,17 @@ fn service_startup_diagnostics(last_probe_error: Option<&str>) -> String {
     match read_service_log_tail() {
         Ok(log) if !log.trim().is_empty() => {
             let tail = log.lines().rev().take(14).collect::<Vec<_>>()
-                .into_iter().rev().collect::<Vec<_>>().join("\n");
-            details.push(format!("Recent gitmanager.server log:\n{tail}"));
+                .into_iter().rev().collect::<Vec<_>>().join("
+");
+            details.push(format!("Recent gitmanager.server log:
+{tail}"));
         }
         Ok(_) => details.push("The core service log is empty.".to_string()),
         Err(error) => details.push(format!("Could not read core service log: {error}")),
     }
-    details.join("\n\n")
+    details.join("
+
+")
 }
 
 /// Ensures the required repository/data engine is running before the UI becomes
@@ -607,7 +612,13 @@ pub fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> 
             "No process currently owns the service lock; crash_helper can retry service startup.".to_string()
         };
         let error = format!(
-            "GitManager core service did not become IPC-ready within {} seconds.\n\n{ownership}\n\n{}\n\nThe UI will not launch a duplicate service process.",
+            "GitManager core service did not become IPC-ready within {} seconds.
+
+{ownership}
+
+{}
+
+The UI will not launch a duplicate service process.",
             startup_wait.as_secs(),
             service_startup_diagnostics(last_probe_error.as_deref()),
         );
@@ -642,7 +653,9 @@ pub fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> 
 
     let mut child = command.spawn().map_err(|error| {
         format!(
-            "Could not start required GitManager core service at {}: {error}\n\n{}",
+            "Could not start required GitManager core service at {}: {error}
+
+{}",
             service_exe.display(),
             service_startup_diagnostics(last_probe_error.as_deref()),
         )
@@ -686,7 +699,11 @@ pub fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> 
             }
 
             let error = format!(
-                "GitManager core service process exited before becoming ready ({exit}).\n\n{}\n\nOpen Task Center → Service diagnostics for the full incident record.",
+                "GitManager core service process exited before becoming ready ({exit}).
+
+{}
+
+Open Task Center → Service diagnostics for the full incident record.",
                 service_startup_diagnostics(last_probe_error.as_deref()),
             );
             crash_helper::report_service_start_failure(&error);
@@ -695,7 +712,11 @@ pub fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> 
 
         if Instant::now() >= deadline {
             let error = format!(
-                "GitManager core service did not become ready within 20 seconds.\n\n{}\n\nThe UI will keep its existing repository index and allow a service retry.",
+                "GitManager core service did not become ready within 20 seconds.
+
+{}
+
+The UI will keep its existing repository index and allow a service retry.",
                 service_startup_diagnostics(last_probe_error.as_deref()),
             );
             crash_helper::report_service_start_failure(&error);
@@ -717,7 +738,11 @@ pub fn register_os_background_service(app_handle: AppHandle) -> Result<String, S
 		const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 		const RUN_VALUE: &str = "GitManagerCoreService";
 
-		// Remove the previous Task Scheduler name so upgrades do not leave a stale task.\n\t\tlet _ = hidden_command("schtasks.exe").args(["/End", "/TN", LEGACY_TASK_NAME]).output();\n\t\tlet _ = hidden_command("schtasks.exe").args(["/Delete", "/TN", LEGACY_TASK_NAME, "/F"]).output();\n\n\t\t// Clean up the legacy PR #9 Windows SCM service name if present.
+		// Remove the previous Task Scheduler name so upgrades do not leave a stale task.
+		let _ = hidden_command("schtasks.exe").args(["/End", "/TN", LEGACY_TASK_NAME]).output();
+		let _ = hidden_command("schtasks.exe").args(["/Delete", "/TN", LEGACY_TASK_NAME, "/F"]).output();
+
+		// Clean up the legacy PR #9 Windows SCM service name if present.
 		let _ = hidden_command("sc.exe").args(["stop", "GitManagerUpdateSvc"]).output();
 		let _ = hidden_command("sc.exe").args(["delete", "GitManagerUpdateSvc"]).output();
 
@@ -1089,7 +1114,9 @@ pub fn unregister_os_background_service() -> Result<String, String> {
 		let _ = hidden_command("sc.exe")
 			.args(["delete", "GitManagerCoreService"])
 			.output();
-		let _ = hidden_command("schtasks.exe").args(["/End", "/TN", "GitManager Core Service"]).output();\n\t\tlet _ = hidden_command("schtasks.exe").args(["/Delete", "/TN", "GitManager Core Service", "/F"]).output();\n\t\treturn Ok("Removed GitManager Core Server Windows startup registration.".to_string());
+		let _ = hidden_command("schtasks.exe").args(["/End", "/TN", "GitManager Core Service"]).output();
+		let _ = hidden_command("schtasks.exe").args(["/Delete", "/TN", "GitManager Core Service", "/F"]).output();
+		return Ok("Removed GitManager Core Server Windows startup registration.".to_string());
 	}
 
 	#[cfg(target_os = "linux")]
