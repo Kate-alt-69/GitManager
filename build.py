@@ -3682,6 +3682,7 @@ def main() -> int:
                     has_cargo_tauri=has_cargo_tauri,
                     release=is_release,
                     bundle=False,
+                    ui_backend=args.ui,
                 )
                 compile_results.append((target, result))
                 if result == 0:
