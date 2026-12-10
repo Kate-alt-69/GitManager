@@ -29,3 +29,17 @@ The service remains independent from the UI lifetime. Closing Main and Mini clos
 - The endpoint remains protected by a per-user random token and OS-level local socket permissions.
 
 The IPC protocol version is independent of the GPUI view layout. Main and Mini are presentation clients; this service remains the only owner of Git state and background work.
+
+## Pull-request monitoring
+
+The service performs a bounded GitHub pull-request metadata check every five minutes, independently of local Git remote-ref checks.
+
+- Uses the authenticated `gh` CLI session; GitManager does not copy or persist its access token.
+- Checks repositories already present in the matching connected GitHub account cache.
+- Tracks up to 100 repositories and the 50 most recently updated pull requests per repository.
+- Records PR title/number, author, branches, URL, lifecycle state, draft state, mergeability when GitHub supplies it, reviewer-request count, and timestamps.
+- Detects opened, updated, closed, reopened, and merged transitions after the initial baseline snapshot.
+- Persists the bounded snapshot and recent change history at `%LOCALAPPDATA%/kastrick's_software/data/GitManager/monitoring/github-pull-requests.json` on Windows, with the equivalent per-user data directory on other platforms.
+- A failed repository check preserves its last successful snapshot and records the error for later inspection.
+
+This is a service-side foundation only. It does not create UI notifications, render a GPUI page, or expose a new UI control yet. The initial baseline is recorded without generating a burst of historical events.
