@@ -42,10 +42,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Validate UI JavaScript syntax
-        run: |
-          node --check ui/app.js
-          node --check ui/cleaner.js
+      - name: Validate frontend build configuration syntax
+        run: node --check frontend/next.config.js
       - name: Install Linux Tauri build dependencies
         run: |
           sudo apt-get update
