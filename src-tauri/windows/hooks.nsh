@@ -17,6 +17,8 @@
 
   ; Prevent an optional logon task from relaunching the service mid-upgrade.
   ; Keep the task itself on install/update; it is user-configured state.
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /End /TN "GitManager Core Server"'
+  Pop $R9
   nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /End /TN "GitManager Core Service"'
   Pop $R9
   Sleep 500
@@ -106,6 +108,8 @@ ${PREFIX}stop_cleanup_done:
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro StopGitManagerPerUserProcesses "uninstall_"
   ${If} $UpdateMode <> 1
+    nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "GitManager Core Server" /F'
+    Pop $R9
     nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "GitManager Core Service" /F'
     Pop $R9
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GitManagerCoreService"
