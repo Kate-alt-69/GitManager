@@ -1051,6 +1051,14 @@ pub fn is_os_service_registered() -> (bool, String) {
 		{
 			return (true, "Windows Task Scheduler (user logon)".to_string());
 		}
+		if hidden_command("schtasks.exe")
+			.args(["/Query", "/TN", "GitManager Core Service"])
+			.output()
+			.map(|out| out.status.success())
+			.unwrap_or(false)
+		{
+			return (true, "Windows Task Scheduler (legacy user logon)".to_string());
+		}
 		if hidden_command("reg.exe")
 			.args([
 				"query",
