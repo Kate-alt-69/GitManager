@@ -65,6 +65,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Prepare the pinned private CPython runtime
+        run: python build.py prepare-runtime
+
       - name: Create a minimal native app payload
         shell: pwsh
         run: |
