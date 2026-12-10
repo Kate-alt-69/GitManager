@@ -73,7 +73,7 @@ pub struct MainView {
 impl MainView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
-        let observer = cx.observe(&workspace, |this, store, cx| {
+        let observer = cx.observe(&workspace, |this, _store, cx| {
             if this.loaded_repo_path.is_none() {
                 if let Some(path) = this.workspace.read(cx).snapshot.as_ref()
                     .and_then(|snapshot| snapshot.repositories.repositories.first())
