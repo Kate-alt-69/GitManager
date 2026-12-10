@@ -8,12 +8,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::io::Write;
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::io::{Read, Write};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
-const MAX_REPOSITORIES: usize = 100;
+const MAX_REPOSITORIES_PER_CYCLE: usize = 20;
+const GH_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_PULL_REQUESTS_PER_REPOSITORY: usize = 50;
 const MAX_EVENTS: usize = 250;
 const MAX_RESPONSE_BYTES: usize = 6 * 1024 * 1024;
@@ -124,13 +126,20 @@ pub fn refresh() -> Result<String, String> {
         .iter()
         .map(|repository| (repository.full_name.clone(), repository.clone()))
         .collect::<HashMap<_, _>>();
+    let mut repositories = repositories.into_iter().collect::<Vec<_>>();
+    repositories.sort_by_key(|full_name| {
+        previous_repositories
+            .get(full_name)
+            .map(|repository| repository.checked_at_unix_ms)
+            .unwrap_or(0)
+    });
 
     let now = unix_time_ms();
     let mut next_repositories = Vec::new();
     let mut new_events = Vec::new();
     let mut summary = RefreshSummary::default();
 
-    for full_name in repositories.into_iter().take(MAX_REPOSITORIES) {
+    for full_name in repositories.into_iter().take(MAX_REPOSITORIES_PER_CYCLE) {
         let previous_repository = previous_repositories.get(&full_name);
         match fetch_repository_pull_requests(&full_name) {
             Ok(pull_requests) => {
@@ -152,17 +161,6 @@ pub fn refresh() -> Result<String, String> {
                                     occurred_at: pull_request.updated_at.clone(),
                                 });
                             }
-                        }
-                    } else {
-                        for pull_request in &pull_requests {
-                            new_events.push(PullRequestEvent {
-                                kind: "discovered".to_string(),
-                                repository: full_name.clone(),
-                                number: pull_request.number,
-                                title: pull_request.title.clone(),
-                                url: pull_request.url.clone(),
-                                occurred_at: pull_request.updated_at.clone(),
-                            });
                         }
                     }
                 }
@@ -296,7 +294,9 @@ fn run_gh_api(endpoint: &str) -> Result<Value, String> {
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("GH_PAGER", "cat")
-        .env("GIT_TERMINAL_PROMPT", "0");
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     #[cfg(windows)]
     {
@@ -305,25 +305,68 @@ fn run_gh_api(endpoint: &str) -> Result<Value, String> {
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let output = command.output().map_err(|error| {
+    let mut child = command.spawn().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             "GitHub CLI is unavailable; install gh and authenticate with gh auth login.".to_string()
         } else {
             format!("Could not start GitHub CLI: {error}")
         }
     })?;
-    if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let mut stdout = child.stdout.take().ok_or_else(|| "GitHub CLI stdout was unavailable.".to_string())?;
+    let mut stderr = child.stderr.take().ok_or_else(|| "GitHub CLI stderr was unavailable.".to_string())?;
+    let stdout_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stderr.read_to_end(&mut bytes).map(|_| bytes)
+    });
+
+    let deadline = Instant::now() + GH_COMMAND_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!(
+                    "GitHub CLI request timed out after {} seconds.",
+                    GH_COMMAND_TIMEOUT.as_secs()
+                ));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!("Could not monitor GitHub CLI request: {error}"));
+            }
+        }
+    };
+
+    let stdout = stdout_reader.join()
+        .map_err(|_| "GitHub CLI stdout reader failed.".to_string())?
+        .map_err(|error| format!("Could not read GitHub CLI response: {error}"))?;
+    let stderr = stderr_reader.join()
+        .map_err(|_| "GitHub CLI stderr reader failed.".to_string())?
+        .map_err(|error| format!("Could not read GitHub CLI error output: {error}"))?;
+
+    if !status.success() {
+        let detail = String::from_utf8_lossy(&stderr).trim().to_string();
         return Err(if detail.is_empty() {
-            format!("GitHub CLI request failed with {}.", output.status)
+            format!("GitHub CLI request failed with {status}.")
         } else {
             format!("GitHub CLI request failed: {detail}")
         });
     }
-    if output.stdout.len() > MAX_RESPONSE_BYTES {
+    if stdout.len() > MAX_RESPONSE_BYTES {
         return Err("GitHub API response exceeded the monitor's 6 MiB safety limit.".to_string());
     }
-    serde_json::from_slice(&output.stdout)
+    serde_json::from_slice(&stdout)
         .map_err(|error| format!("GitHub CLI returned invalid JSON: {error}"))
 }
 
@@ -373,6 +416,12 @@ fn save_snapshot(snapshot: &MonitorSnapshot) -> Result<(), String> {
         .write(true)
         .open(&temporary)
         .map_err(|error| format!("Could not create GitHub pull-request monitor snapshot: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|error| format!("Could not restrict GitHub pull-request monitor snapshot permissions: {error}"))?;
+    }
     file.write_all(&bytes)
         .and_then(|_| file.sync_all())
         .map_err(|error| format!("Could not write GitHub pull-request monitor snapshot: {error}"))?;
