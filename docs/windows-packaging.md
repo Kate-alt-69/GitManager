@@ -1,6 +1,6 @@
 # Windows packaging
 
-GitManager uses **Tauri + NSIS** for its normal Windows installer. The separate Microsoft Store path uses the Windows SDK's **MakeAppx.exe** to create an unsigned MSIX for Partner Center. MPDEV is not required or invoked.
+GitManager uses **Tauri + NSIS** for its normal Windows installer. The separate Microsoft Store path uses the Windows SDK's **MakeAppx.exe** to create an unsigned MSIX for Partner Center.
 
 | Output | Builder | Purpose |
 | --- | --- | --- |
