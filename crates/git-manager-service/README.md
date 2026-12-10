@@ -36,7 +36,7 @@ The service performs a bounded GitHub pull-request metadata check every five min
 
 - Uses the authenticated `gh` CLI session; GitManager does not copy or persist its access token.
 - Checks repositories already present in the matching connected GitHub account cache.
-- Tracks up to 100 repositories and the 50 most recently updated pull requests per repository.
+- Checks up to 20 repositories per cycle, rotating least-recently-checked repositories first, and tracks the 50 most recently updated pull requests per repository. Each GitHub CLI request has a 10-second timeout.
 - Records PR title/number, author, branches, URL, lifecycle state, draft state, mergeability when GitHub supplies it, reviewer-request count, and timestamps.
 - Detects opened, updated, closed, reopened, and merged transitions after the initial baseline snapshot.
 - Persists the bounded snapshot and recent change history at `%LOCALAPPDATA%/kastrick's_software/data/GitManager/monitoring/github-pull-requests.json` on Windows, with the equivalent per-user data directory on other platforms.
