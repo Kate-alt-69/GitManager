@@ -57,10 +57,12 @@ $env:MSIX_DISPLAY_NAME = "Your reserved Store app name"
 py build.py --store=msix
 ```
 
-The command compiles the selected Windows app payloads, stages the main executable and private resources, writes the Store identity into `AppxManifest.xml`, generates the required logo assets, and calls `MakeAppx.exe`.
+The command compiles the selected Windows app payloads, stages the main executable and private resources, writes all four Partner Center identity/display values into `AppxManifest.xml`, generates the required logo assets, and calls `MakeAppx.exe`.
 
 - Store package identity: exact `MSIX_IDENTITY_NAME` from Partner Center
 - Publisher: exact `MSIX_PUBLISHER` distinguished name from Partner Center
+- Publisher display name: exact `MSIX_PUBLISHER_DISPLAY_NAME` from Partner Center
+- Reserved app display name: exact `MSIX_DISPLAY_NAME` from Partner Center
 - Local architectures: Windows architectures the current host can compile and package
 - Output: `build/dist/store/msix/GitManager_<version>_<architecture>.msix`
 
