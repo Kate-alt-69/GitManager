@@ -9,7 +9,7 @@ use gitmanager_core::{
     repository_index::IndexedRepoSummary,
 };
 
-/// One typed read of the service-owned workspace state.
+/// One typed read of the server-owned workspace state.
 #[derive(Debug, Clone)]
 pub struct WorkspaceSnapshot {
     pub service: ServiceStatus,
@@ -46,7 +46,7 @@ impl WorkspaceStore {
         // continues even if the window that initiated it closes.
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { GitManagerService::load_workspace() })
+                .background_spawn(async move { GitManagerServer::load_workspace() })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.revision != revision {
@@ -91,7 +91,7 @@ impl WorkspaceStore {
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
                 let message = action()?;
-                let snapshot = GitManagerService::load_workspace();
+                let snapshot = GitManagerServer::load_workspace();
                 Ok::<_, String>((message, snapshot))
             }).await;
 
@@ -127,9 +127,9 @@ pub struct WorkspaceHandle(pub Entity<WorkspaceStore>);
 
 impl Global for WorkspaceHandle {}
 
-pub struct GitManagerService;
+pub struct GitManagerServer;
 
-impl GitManagerService {
+impl GitManagerServer {
     pub fn load_workspace() -> Result<WorkspaceSnapshot, String> {
         // One authenticated request returns the complete UI snapshot and the
         // service status from the same response frame.
