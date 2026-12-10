@@ -2164,12 +2164,15 @@ def check_tauri_rust_cli(toolchain_arg: str, auto_install: bool = False) -> bool
 
 
 @tracked_work("Platform dependency check")
-def check_os_system_dependencies() -> None:
+def check_os_system_dependencies(ui_backend: str = "gpui") -> None:
     sys_name = platform.system()
-    log_info(f"Checking native platform dependencies for {sys_name} ({platform.release()})...")
+    log_info(f"Checking native {ui_backend.upper()} platform dependencies for {sys_name} ({platform.release()})...")
 
     if sys_name == "Windows":
-        log_ok("Windows 10/11 target detected (uses native Win32/WebView2 via Pure-Rust Tauri crate).")
+        if ui_backend == "gpui":
+            log_ok("Windows 10/11 target detected for the native GPUI application.")
+        else:
+            log_ok("Windows 10/11 target detected (uses native Win32/WebView2 via Tauri).")
     elif sys_name == "Darwin":
         code, out, _ = run_capture(["xcode-select", "-p"])
         if code == 0:
@@ -2177,6 +2180,9 @@ def check_os_system_dependencies() -> None:
         else:
             log_warn("Xcode Command Line Tools not detected. Run: `xcode-select --install`")
     elif sys_name == "Linux":
+        if ui_backend == "gpui":
+            log_info("Skipping Tauri WebKitGTK probes for the native GPUI build.")
+            return
         pkg_cfg = shutil.which("pkg-config")
         if pkg_cfg:
             for lib in ["webkit2gtk-4.1", "glib-2.0", "gtk+-3.0", "openssl"]:
@@ -3559,7 +3565,7 @@ def main() -> int:
     log_info("GitManager — Native GPUI Build Manager" if args.ui == "gpui" else "GitManager — Legacy Tauri Build Manager")
     log_info("=" * 72)
 
-    check_os_system_dependencies()
+    check_os_system_dependencies(args.ui)
     if args.ui == "tauri":
         sanitize_tauri_v2_config(project_root)
 
