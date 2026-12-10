@@ -2598,23 +2598,6 @@ def build_gitm_sidecar(
         log_err(f"Could not stage a GitManager runtime binary: {error}")
         return 1
 
-    if ui_backend == "gpui":
-        # GPUI's supervisor and server discovery search beside the running UI
-        # or under its resources directory. Keep development sidecars beside
-        # the Cargo-built executable; published app payloads use resources/.
-        try:
-            for (_, staged_name), canonical_name in zip(
-                artifacts[:5],
-                ("gitm", "gitmanager-setup", "crash_helper", "gitmanager.server", "gitmanager.service"),
-            ):
-                shutil.copy2(
-                    sidecar_dir / staged_name,
-                    binary_dir / f"{canonical_name}{executable_suffix}",
-                )
-        except OSError as error:
-            log_err(f"Could not stage GPUI development sidecars beside the UI: {error}")
-            return 1
-
     setup_artifact_name = "GitManager-Setup.exe" if executable_suffix else "GitManager-Setup"
     setup_artifact = binary_dir / setup_artifact_name
     try:
@@ -2642,6 +2625,23 @@ def build_gitm_sidecar(
                 if sign_rc != 0:
                     log_err(f"Could not sign GitManager build output: {target}")
                     return sign_rc
+
+    if ui_backend == "gpui":
+        # GPUI's supervisor and server discovery search beside the running UI
+        # or under its resources directory. Keep development sidecars beside
+        # the Cargo-built executable; published app payloads use resources/.
+        try:
+            for (_, staged_name), canonical_name in zip(
+                artifacts[:5],
+                ("gitm", "gitmanager-setup", "crash_helper", "gitmanager.server", "gitmanager.service"),
+            ):
+                shutil.copy2(
+                    sidecar_dir / staged_name,
+                    binary_dir / f"{canonical_name}{executable_suffix}",
+                )
+        except OSError as error:
+            log_err(f"Could not stage GPUI development sidecars beside the UI: {error}")
+            return 1
 
     log_ok(f"Created standalone setup helper: {setup_artifact} ({setup_artifact.stat().st_size:,} bytes)")
     return 0
