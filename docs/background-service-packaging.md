@@ -1,6 +1,6 @@
 # GitManager Core Server packaging
 
-GitManager's `gitmanager.server` executable is the **required independent per-user data engine**, not a machine-wide Windows Service. `crash_helper` starts it before launching the desktop UI, monitors its process and authenticated health endpoint, and restarts it after an unexpected exit. The service is launched outside the UI's kill-on-close Job Object so it survives normal UI shutdown and uses the signed-in user's permissions. Direct debug launches without the supervisor retain a fallback readiness/start path in the Tauri host.
+GitManager's `gitmanager.server` executable is the **required independent per-user data engine**, not a machine-wide Windows Service. `crash_helper` starts it before launching the desktop UI, monitors its process and authenticated health endpoint, and restarts it after an unexpected exit. The server is launched outside the UI's kill-on-close Job Object so it survives normal UI shutdown and uses the signed-in user's permissions. Direct debug launches without the supervisor retain a fallback readiness/start path in the Tauri host.
 
 ## Why this distinction matters
 
@@ -38,13 +38,13 @@ The required service performs Git repository overview reads, paginated commit-hi
 
 ## Preferences and repository inventory
 
-The service owns the global preferences file at the existing per-user config path and validates its persisted bounds. The desktop performs a one-time migration from the former Tauri app-config location before service startup; normal preference loads and saves use authenticated IPC. Writes are serialized and use a recoverable temporary/previous file.
+The service owns the global preferences file at the existing per-user config path and validates its persisted bounds. The desktop performs a one-time migration from the former Tauri app-config location before server startup; normal preference loads and saves use authenticated IPC. Writes are serialized and use a recoverable temporary/previous file.
 
 Repository discovery, indexing, the authoritative index snapshot and index generation all belong to the service. The UI requests a grouped snapshot and generation through IPC. The native Tauri monitor reads only the tiny monotonic `repo/metadata/index.generation` sidecar to emit change events; it does not deserialize the repository index. The service publishes the generation after each successful index replacement, and the desktop compares the integer to detect changes even on filesystems with coarse timestamp precision. Manual Check remotes requests are queued to the service loop and use the same notification/OS delivery path as scheduled checks.
 
 ## Account provider synchronization
 
-GitHub CLI identity detection and GitHub/GitLab repository synchronization run in `gitmanager.server`. The Tauri process forwards the provider request over authenticated IPC and displays the returned account/repository summary. Personal access tokens are request-only values: the service uses them in memory for the HTTPS request, marks authorization headers sensitive, and does not store them in account metadata or logs. The persisted account record contains only non-secret provider identity and repository cache data. GitHub CLI credentials remain managed by the user's `gh` installation.
+GitHub CLI identity detection and GitHub/GitLab repository synchronization run in `gitmanager.server`. The Tauri process forwards the provider request over authenticated IPC and displays the returned account/repository summary. Personal access tokens are request-only values: the server uses them in memory for the HTTPS request, marks authorization headers sensitive, and does not store them in account metadata or logs. The persisted account record contains only non-secret provider identity and repository cache data. GitHub CLI credentials remain managed by the user's `gh` installation.
 
 ## Repository-local preferences
 
@@ -58,7 +58,7 @@ The required service owns archive capture, archive listing, restore, Cloud Node 
 
 The required service is the only process that publishes and mutates persistent notification history. The Tauri UI requests the history, mark-read, bulk mark-read and dismiss operations through authenticated protocol-v4 IPC. The notification file is capped at 200 records and 2 MiB; deterministic repository-update IDs prevent duplicate records across service restarts. A separate `notifications.generation` sidecar lets the native event monitor detect rapid history changes without reading or deserializing the notification file.
 
-The In-app notifications and Operating system notifications preferences are independent. The service stores a repository-update notification once, then sends the same persisted title/body record to the OS only when OS notifications are enabled and that record was newly created. If persistence fails, the service logs the error and retries on the next remote-check cycle instead of emitting an OS toast without a matching in-app record. Disabling in-app notifications hides the in-app panel but does not implicitly disable OS notifications.
+The In-app notifications and Operating system notifications preferences are independent. The service stores a repository-update notification once, then sends the same persisted title/body record to the OS only when OS notifications are enabled and that record was newly created. If persistence fails, the server logs the error and retries on the next remote-check cycle instead of emitting an OS toast without a matching in-app record. Disabling in-app notifications hides the in-app panel but does not implicitly disable OS notifications.
 
 The top-right Notifications popover supports All/Unread filters, per-item open/read/dismiss actions, and bulk mark-read. The Task Center is a compact top-right popover for required-service health, the service-reported repository-indexing state, queued/running remote checks and bounded service-log output. The indexing row reflects the service's own scan lifecycle, including first-run index creation and automatic rebuilds, rather than only the UI's local scan button state. Notifications remains a sibling popover; neither surface is a full navigation page.
 
@@ -91,7 +91,7 @@ On Windows this is under `%LOCALAPPDATA%\\kastrick's_software\\data\\GitManager`
 
 The repository index is an atomic, versioned snapshot at `repo/metadata/index.json`. Existing working copies and their `.git` directories remain the source of truth; GitManager does not duplicate those repositories into its data directory.
 
-Account identity metadata and cached provider repository lists are stored separately under `account/metadata` and `account/git_data`. Account reads/writes and GitHub/GitLab provider synchronization run in `gitmanager.server` over authenticated protocol-v4 local IPC. The desktop forwards one connect request; an optional personal access token is used in memory for that provider request only, is never written to account metadata/cache or service logs, and GitHub CLI credentials remain managed by `gh`. On a later launch, cached identities are shown as cached until the user reconnects.
+Account identity metadata and cached provider repository lists are stored separately under `account/metadata` and `account/git_data`. Account reads/writes and GitHub/GitLab provider synchronization run in `gitmanager.server` over authenticated protocol-v4 local IPC. The desktop forwards one connect request; an optional personal access token is used in memory for that provider request only, is never written to account metadata/cache or server logs, and GitHub CLI credentials remain managed by `gh`. On a later launch, cached identities are shown as cached until the user reconnects.
 
 ## Windows MSI and MSIX
 
@@ -130,7 +130,7 @@ For direct-download MSIX distribution outside the Store, use a certificate trust
 
 ## Acceptance checks
 
-- MSI carries the required service and `crash_helper`, and installs them only for the current user; `crash_helper` supervises service startup/recovery, while sign-in registration can install the current-user Task Scheduler task. Upgrade shutdown must release detached process handles before replacing sidecars. A complete disable/uninstall lifecycle must remove only that named task without touching unrelated tasks or user data.
+- MSI carries the required service and `crash_helper`, and installs them only for the current user; `crash_helper` supervises server startup/recovery, while sign-in registration can install the current-user Task Scheduler task. Upgrade shutdown must release detached process handles before replacing sidecars. A complete disable/uninstall lifecycle must remove only that named task without touching unrelated tasks or user data.
 - Store MSIX carries the required service but does not declare MPDEV `services[]` or restricted packaged-service capabilities.
 - Store MSIX can be installed locally with the Partner Center identity and test certificate, and can be submitted without a CA-issued PFX; Microsoft signs it after certification.
 - Native DEB/RPM sign-in user-unit lifecycle is validated on supported distributions.
