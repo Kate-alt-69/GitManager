@@ -766,7 +766,7 @@ async fn scan_machine_repositories(
     .map_err(|error| format!("Core service returned an invalid repository index generation: {error}"))?;
 
     crash_helper::request_service_scan()
-        .map_err(|error| format!("Could not request repository indexing from gitmanager.service: {error}"))?;
+        .map_err(|error| format!("Could not request repository indexing from gitmanager.server: {error}"))?;
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     loop {
@@ -791,7 +791,7 @@ async fn scan_machine_repositories(
 
         if std::time::Instant::now() >= deadline {
             return Err(
-                "gitmanager.service has not published a refreshed repository index yet. The existing index is preserved; check Task Center → Service for diagnostics."
+                "gitmanager.server has not published a refreshed repository index yet. The existing index is preserved; check Task Center → Service for diagnostics."
                     .to_string(),
             );
         }
@@ -801,7 +801,7 @@ async fn scan_machine_repositories(
 
 
 /// Clears stale repository index snapshots and disposable cache files under
-/// GitManager's per-user data directory, then asks the core service for a fresh
+/// GitManager's per-user data directory, then asks the core server for a fresh
 /// repository scan without touching any actual Git working trees or user prefs.
 
 /// Resolves the directory containing the packaged `gitm` CLI executable.
@@ -983,7 +983,7 @@ async fn reset_workspace_storage() -> Result<String, String> {
 async fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         // Preserve the one-time migration from Tauri's former app-config location.
-        // All normal preference reads and writes happen through gitmanager.service.
+        // All normal preference reads and writes happen through gitmanager.server.
         let _ = preferences_file(&app_handle)?;
         watcher_service::ensure_required_service(app_handle)
     })
@@ -1420,7 +1420,7 @@ async fn check_repo_updates_now(
         "gitmanager://update-check-state",
         serde_json::json!({
             "checking": true,
-            "status": "Queuing remote check in GitManager Core Service..."
+            "status": "Queuing remote check in GitManager Core Server..."
         }),
     );
 
@@ -1436,7 +1436,7 @@ async fn check_repo_updates_now(
             "queued": result.is_ok()
         }),
     );
-    result.map_err(|error| format!("Could not queue remote check in gitmanager.service: {error}"))?;
+    result.map_err(|error| format!("Could not queue remote check in gitmanager.server: {error}"))?;
     Ok(Vec::new())
 }
 
@@ -1534,7 +1534,7 @@ async fn control_background_service(
 
 	let (os_registered, os_kind) = tokio::task::spawn_blocking(is_os_service_registered)
 		.await
-		.unwrap_or_else(|_| (false, "OS Background Service".to_string()));
+		.unwrap_or_else(|_| (false, "OS Background Server".to_string()));
 	state
 		.watcher
 		.os_service_registered
@@ -2030,11 +2030,11 @@ fn capture_idle_performance_sync() -> Result<IdlePerformanceCapture, String> {
     const SAMPLE_COUNT: usize = 20;
 
     let service_status = crash_helper::request_service_status()
-        .map_err(|error| format!("The required core service is unavailable: {error}"))?;
+        .map_err(|error| format!("The required core server is unavailable: {error}"))?;
     if service_status.service_generation < crash_helper::SERVICE_GENERATION
         || service_status.protocol_version < crash_helper::SERVICE_PROTOCOL_VERSION
     {
-        return Err("The required GitManager core service is outdated. Restart the service before measuring idle performance.".to_string());
+        return Err("The required GitManager core server is outdated. Restart the service before measuring idle performance.".to_string());
     }
     let service_pid = (service_status.process_id > 0)
         .then(|| Pid::from_u32(service_status.process_id));
@@ -2053,7 +2053,7 @@ fn capture_idle_performance_sync() -> Result<IdlePerformanceCapture, String> {
         .map(|pid| collect_process_tree(&system, pid, &HashSet::new()))
         .unwrap_or_default();
     if service_processes.is_empty() {
-        return Err("The core service process was not found in the operating-system process table.".to_string());
+        return Err("The core server process was not found in the operating-system process table.".to_string());
     }
     let ui_root = Pid::from_u32(std::process::id());
     let ui_processes = collect_process_tree(&system, ui_root, &service_processes);
