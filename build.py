@@ -1158,8 +1158,8 @@ def setup_windows_packaging_tools() -> int:
 
 
 @tracked_work("Windows package preflight")
-def verify_windows_packaging_inputs(project_root: Path) -> int:
-    """Fail before Tauri bundling if the Python resource or installer hook is misconfigured."""
+def verify_windows_packaging_inputs(project_root: Path, ui_backend: str = "tauri") -> int:
+    """Validate shared Windows resources and, for Tauri, its installer configuration."""
     runtime_dir = project_root / "tools" / "runtime" / "python"
     required_runtime = ("python.exe", "python314.zip", "python314._pth")
     missing = [name for name in required_runtime if not (runtime_dir / name).is_file()]
@@ -1174,6 +1174,8 @@ def verify_windows_packaging_inputs(project_root: Path) -> int:
     if not cleaner.is_file():
         log_err(f"GitManager Cleaner source is missing: {cleaner}")
         return 1
+    if ui_backend == "gpui":
+        return 0
 
     try:
         main_config = json.loads(
@@ -3254,7 +3256,7 @@ def run_build_or_dev(
             runtime_result = prepare_windows_python_runtime(project_root)
             if runtime_result != 0:
                 return runtime_result
-            packaging_inputs_result = verify_windows_packaging_inputs(project_root)
+            packaging_inputs_result = verify_windows_packaging_inputs(project_root, ui_backend="gpui")
             if packaging_inputs_result != 0:
                 return packaging_inputs_result
             stage_result = stage_windows_mpdev_package(project_root, toolchain_arg, release, ui_backend="gpui")
