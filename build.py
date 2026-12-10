@@ -47,9 +47,9 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple, List
 
 try:
-    from tools.build_targets import BuildTarget, can_build_locally, host_platform, parse_build_selection, mpdev_platform_name
+    from tools.build_targets import BuildTarget, can_build_locally, host_platform, parse_build_selection
 except ModuleNotFoundError:
-    from build_targets import BuildTarget, can_build_locally, host_platform, parse_build_selection, mpdev_platform_name
+    from build_targets import BuildTarget, can_build_locally, host_platform, parse_build_selection
 
 try:
     from tools.setup_build_environment import setup_build_environment
@@ -343,19 +343,6 @@ def tracked_work(work: str):
     return decorate
 
 
-def is_mpdev_offline_mode_error(command: List[str], output_line: str) -> bool:
-    """Recognize MPDEV's Free-tier offline-mode rejection without masking other tools."""
-    if not command:
-        return False
-    executable = Path(str(command[0])).stem.casefold()
-    lowered = output_line.casefold()
-    return (
-        executable == "mpdev"
-        and "offline mode is only supported" in lowered
-        and "enterprise" in lowered
-    )
-
-
 def run_command(
     command: List[str],
     cwd: Optional[Path] = None,
@@ -483,22 +470,15 @@ def run_command(
                 else:
                     line_color = "white"
 
-            if is_mpdev_offline_mode_error(args, line):
-                error_stream = sys.stdout if terminal_progress else sys.stderr
-                _emit(f"[ {label} ] [ERR ] {line}", color="red", stream=error_stream)
-                log_warn("MPDEV has entered Offline Mode, which its Free tier does not support.")
-                log_info("GitManager does not enable Offline Mode or pass an offline build option. MPDEV Free can be used without activation for qualifying personal non-commercial and open-source work, but it must remain online for license validation.")
-                log_info("Check outbound internet access for mpdev.exe and any Windows Firewall, VPN, proxy or DNS filtering. Return MPDEV to online mode and retry; Enterprise is only needed when offline operation is required.")
-            else:
-                # TTY stdout/stderr normally share one console cursor. Keep both
-                # channels on the coordinated stream so neither can overwrite the
-                # live progress row; preserve stream separation in redirected logs.
-                output_stream = (
-                    sys.stdout
-                    if terminal_progress or channel == "stdout"
-                    else sys.stderr
-                )
-                _emit(f"[ {label} ] {line}", color=line_color, stream=output_stream)
+            # TTY stdout/stderr normally share one console cursor. Keep both
+            # channels on the coordinated stream so neither can overwrite the
+            # live progress row; preserve stream separation in redirected logs.
+            output_stream = (
+                sys.stdout
+                if terminal_progress or channel == "stdout"
+                else sys.stderr
+            )
+            _emit(f"[ {label} ] {line}", color=line_color, stream=output_stream)
         return_code = process.wait()
 
         # Render a clean boxed TUI summary card when errors or warnings occurred.
@@ -888,8 +868,8 @@ def cargo_target_root(project_root: Path) -> Path:
 
 
 @tracked_work("Windows app staging")
-def stage_windows_mpdev_package(project_root: Path, toolchain_arg: str, release: bool = True) -> int:
-    """Stage the raw Windows app and every runtime/sidecar for MPDEV packaging."""
+def stage_windows_app_payload(project_root: Path, toolchain_arg: str, release: bool = True) -> int:
+    """Stage the complete Windows app payload and private runtime for publishing and Store packaging."""
     if platform.system() != "Windows":
         return 0
 
@@ -945,7 +925,7 @@ def stage_windows_mpdev_package(project_root: Path, toolchain_arg: str, release:
             raise FileNotFoundError("Bundled CPython runtime is incomplete: " + ", ".join(missing_python))
         shutil.copytree(python_source, resources / "python", dirs_exist_ok=True)
 
-        # Fail closed before MPDEV if any packaged executable or the private
+        # Fail closed before publishing if any packaged executable or the private
         # interpreter is missing or empty. No machine-wide Python is used.
         required = [
             "gitmanager.exe",
@@ -960,10 +940,10 @@ def stage_windows_mpdev_package(project_root: Path, toolchain_arg: str, release:
         if empty:
             raise FileNotFoundError("Windows package staging is incomplete: " + ", ".join(empty))
     except OSError as error:
-        log_err(f"Could not stage the Windows application for Master Packager Dev: {error}")
+        log_err(f"Could not stage the Windows application: {error}")
         return 1
 
-    log_ok(f"Staged complete Windows app payload for MPDEV: {staging}")
+    log_ok(f"Staged complete Windows app payload: {staging}")
     log_info("Included gitmanager.exe, crash_helper.exe, background service, gitm, setup helper, cleaner and private CPython.")
     return 0
 
@@ -1009,38 +989,28 @@ def name_windows_setup_installer(project_root: Path, release: bool = True) -> Op
 
 
 WINDOWS_PACKAGING_WINGET_PACKAGES = (
-    ("NSIS fallback installer", "NSIS.NSIS"),
-    ("Master Packager Dev (required MSI/MSIX packager)", "MasterPackager.MasterPackagerDev"),
+    ("NSIS installer", "NSIS.NSIS"),
 )
 
 
 def windows_packaging_search_directories() -> List[Path]:
-    """Return likely install locations for NSIS and Master Packager Dev."""
+    """Return likely NSIS install locations."""
     roots = []
     for env_name in ("ProgramFiles(x86)", "ProgramFiles"):
         value = os.environ.get(env_name)
         if value:
             roots.append(Path(value))
     local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        roots.append(Path(local_app_data) / "Programs")
-
     directories = []
     for root in roots:
-        directories.extend([
-            root / "NSIS",
-            root / "NSIS" / "Bin",
-            root / "Master Packager Ltd" / "Master Packager Dev",
-            root / "Master Packager" / "Master Packager Dev",
-            root / "Master Packager Dev",
-        ])
+        directories.extend([root / "NSIS", root / "NSIS" / "Bin"])
     if local_app_data:
         directories.append(Path(local_app_data) / "Microsoft" / "WinGet" / "Links")
     return directories
 
 
 def refresh_windows_packaging_path() -> None:
-    """Refresh this Python process PATH after WinGet installs tools."""
+    """Refresh this Python process PATH after WinGet installs NSIS."""
     current = os.environ.get("PATH", "").split(os.pathsep)
     discovered = [str(path) for path in windows_packaging_search_directories() if path.is_dir()]
     os.environ["PATH"] = os.pathsep.join(dict.fromkeys(discovered + current))
@@ -1050,23 +1020,9 @@ def refresh_windows_packaging_path() -> None:
             break
 
 
-def find_master_packager_dev_cli() -> Optional[Path]:
-    """Find mpdev even if WinGet added its install directory after this shell started."""
-    refresh_windows_packaging_path()
-    discovered = shutil.which("mpdev") or shutil.which("mpdev.exe")
-    if discovered:
-        return Path(discovered)
-    for directory in windows_packaging_search_directories():
-        for name in ("mpdev.exe", "mpdev"):
-            candidate = directory / name
-            if candidate.is_file():
-                return candidate
-    return None
-
-
 @tracked_work("Windows packaging tools")
 def setup_windows_packaging_tools() -> int:
-    """Install the required MPDEV packager and NSIS fallback using exact WinGet package IDs."""
+    """Install and verify NSIS through WinGet; the Windows SDK supplies MakeAppx for Store builds."""
     if platform.system() != "Windows":
         log_err("Windows packaging tools can only be installed on Windows.")
         return 1
@@ -1102,26 +1058,13 @@ def setup_windows_packaging_tools() -> int:
         directory for directory in windows_packaging_search_directories()
         if (directory / "makensis.exe").is_file()
     ]
-    mpdev = find_master_packager_dev_cli()
-    missing = []
     if not nsis_dirs:
-        missing.append("NSIS (makensis.exe)")
-    if mpdev is None:
-        missing.append("Master Packager Dev (mpdev.exe)")
-    if missing:
         log_err(
-            "WinGet completed, but these packaging tools could not be located: "
-            + ", ".join(missing)
-            + ". Open a new terminal or repair the corresponding WinGet package."
+            "WinGet completed, but NSIS (makensis.exe) could not be located. "
+            "Open a new terminal or repair the NSIS WinGet package."
         )
         return 1
-
-    code, version, error = run_capture([str(mpdev), "version"])
-    if code != 0:
-        log_err(f"Master Packager Dev could not report its version: {error or version or code}")
-        return 1
-    log_ok("NSIS fallback and required Master Packager Dev are installed and discoverable.")
-    log_info(f"Master Packager Dev: {version}")
+    log_ok("NSIS is installed and discoverable. Microsoft Store MSIX builds use MakeAppx from the Windows SDK.")
     return 0
 
 
@@ -1171,7 +1114,7 @@ def verify_windows_packaging_inputs(project_root: Path) -> int:
 
     targets = set(windows_config.get("bundle", {}).get("targets", []))
     if "nsis" not in targets or "msi" in targets:
-        log_err("The Windows Tauri configuration must keep NSIS enabled as the fallback and leave MSI/MSIX to Master Packager Dev.")
+        log_err("The Windows Tauri configuration must use NSIS for desktop installers; Store MSIX is built separately.")
         return 1
 
     nsis_config = windows_config.get("bundle", {}).get("windows", {}).get("nsis", {})
@@ -1196,182 +1139,8 @@ def verify_windows_packaging_inputs(project_root: Path) -> int:
         log_err("The NSIS post-install hook does not verify the bundled Python runtime.")
         return 1
 
-    log_ok("Windows installer inputs are complete: private Python runtime, cleaner, NSIS fallback and MPDEV package path.")
+    log_ok("Windows installer inputs are complete: private Python runtime, cleaner and custom NSIS installer.")
     return 0
-
-
-@tracked_work("MPDEV manifest")
-def resolve_mpdev_timestamp_server() -> str:
-    """Resolve and validate the timestamp authority used for development MSIX signing."""
-    value = os.environ.get(
-        "GITMANAGER_MPDEV_TIMESTAMP_SERVER",
-        "http://timestamp.acs.microsoft.com",
-    ).strip()
-    parsed = urllib.parse.urlparse(value)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError(
-            "GITMANAGER_MPDEV_TIMESTAMP_SERVER must be an absolute HTTP or HTTPS URL."
-        )
-    return value
-
-
-def prepare_master_packager_manifest(project_root: Path) -> Tuple[int, Optional[Path]]:
-    """Generate the architecture-specific MPDEV manifest from the staged Windows payload."""
-    if platform.system() != "Windows":
-        return 0, None
-
-    mpdev = find_master_packager_dev_cli()
-    if mpdev is None:
-        log_err(
-            "Master Packager Dev is required for Windows MSI/MSIX installers and was not found. "
-            "Install it with 'winget install --id MasterPackager.MasterPackagerDev --exact', "
-            "then reopen PowerShell and retry."
-        )
-        return 1, None
-
-    target_triple = os.environ.get("CARGO_BUILD_TARGET", "").strip()
-    if target_triple.startswith("x86_64-"):
-        package_arch = "x64"
-    elif target_triple.startswith(("i686-", "i586-")):
-        package_arch = "x86"
-    elif target_triple.startswith("aarch64-"):
-        package_arch = "arm64"
-    else:
-        log_err(f"Cannot determine the MPDEV package architecture from Rust target '{target_triple}'.")
-        return 1, None
-
-    staging = cargo_target_root(project_root) / "windows-package" / "source"
-    if not (staging / "gitmanager.exe").is_file():
-        log_err(f"Windows app payload was not staged for MPDEV: {staging}")
-        return 1, None
-
-    source_manifest = project_root / "installer" / "master-packager" / "package.json"
-    if not source_manifest.is_file():
-        log_err(f"Master Packager Dev package definition is missing: {source_manifest}")
-        return 1, None
-
-    try:
-        package_config = json.loads(source_manifest.read_text(encoding="utf-8"))
-        tauri_config = json.loads(
-            (project_root / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
-        )
-        version_parts = str(tauri_config.get("version", "")).split(".")
-        if not version_parts or len(version_parts) > 4 or any(not part.isdigit() for part in version_parts):
-            raise ValueError("Tauri version must contain one to four numeric components for MSI/MSIX.")
-        version_parts.extend(["0"] * (4 - len(version_parts)))
-        if any(int(part) > 65535 for part in version_parts):
-            raise ValueError("Windows Installer version components cannot exceed 65535.")
-
-        package_config["version"] = ".".join(version_parts)
-        package_config["platform"] = mpdev_platform_name(package_arch)
-        package_config["outputTypes"] = ["msi", "msix"]
-        store_publisher = os.environ.get("MSIX_PUBLISHER", "").strip()
-        store_identity = os.environ.get("MSIX_IDENTITY_NAME", "").strip()
-        if bool(store_publisher) != bool(store_identity):
-            raise ValueError("Set both MSIX_PUBLISHER and MSIX_IDENTITY_NAME, or leave both unset.")
-        if store_publisher and store_identity:
-            package_config["publisher"] = store_publisher
-            package_config["packageName"] = store_identity
-            package_config.setdefault("msix", {}).pop("digitalSignature", None)
-            log_info("Partner Center identity detected; MPDEV will create an unsigned Store-ready MSIX.")
-        else:
-            signature = package_config.setdefault("msix", {}).setdefault(
-                "digitalSignature",
-                {"signWith": "GenerateTestCertificate"},
-            )
-            signature["timestampServer"] = resolve_mpdev_timestamp_server()
-            log_info(
-                "MPDEV development MSIX signing will use timestamp authority: "
-                + signature["timestampServer"]
-            )
-            log_warn("MPDEV MSIX will use its development certificate; configure Partner Center identity for Store submission.")
-        generated_manifest = cargo_target_root(project_root) / "windows-package" / "mpdev-package.json"
-        generated_manifest.parent.mkdir(parents=True, exist_ok=True)
-        generated_manifest.write_text(
-            json.dumps(package_config, indent=2) + "\n",
-            encoding="utf-8",
-        )
-    except (OSError, json.JSONDecodeError, ValueError) as error:
-        log_err(f"Could not prepare the MPDEV MSI/MSIX definition: {error}")
-        return 1, None
-
-    log_ok(f"Prepared MPDEV {package_arch} MSI/MSIX manifest: {generated_manifest}")
-    return 0, generated_manifest
-
-
-@tracked_work("MPDEV installers")
-def build_master_packager_installers(
-    project_root: Path,
-    generated_manifest: Path,
-) -> Tuple[int, Optional[Dict[str, Path]]]:
-    """Build both mandatory Windows MSI and MSIX packages with Master Packager Dev."""
-    if platform.system() != "Windows":
-        return 0, None
-
-    mpdev = find_master_packager_dev_cli()
-    if mpdev is None:
-        log_err("Master Packager Dev is required but mpdev.exe could not be found.")
-        return 1, None
-
-    target_triple = os.environ.get("CARGO_BUILD_TARGET", "").strip()
-    if target_triple.startswith("x86_64-"):
-        package_arch = "x64"
-    elif target_triple.startswith(("i686-", "i586-")):
-        package_arch = "x86"
-    elif target_triple.startswith("aarch64-"):
-        package_arch = "arm64"
-    else:
-        log_err(f"Cannot determine the MPDEV package architecture from Rust target '{target_triple}'.")
-        return 1, None
-
-    staging = cargo_target_root(project_root) / "windows-package" / "source"
-    output_dir = project_root / "build" / ".rcache" / "windows-installers"
-    if not generated_manifest.is_file() or not (staging / "gitmanager.exe").is_file():
-        log_err("MPDEV manifest or staged Windows app payload is missing.")
-        return 1, None
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        for pattern in ("*.msi", "*.msix"):
-            for existing in output_dir.glob(pattern):
-                existing.unlink()
-    except OSError as error:
-        log_err(f"Could not clear previous MPDEV installer outputs: {error}")
-        return 1, None
-
-    environment = os.environ.copy()
-    environment["GITMANAGER_APP_SOURCE"] = str(staging.resolve())
-    command = [
-        str(mpdev), "build", str(generated_manifest),
-        "--working-dir", str(project_root),
-        "--use-msbuild-message-format", "true",
-    ]
-    log_info(
-        f"Master Packager Dev is building the required {package_arch} MSI and MSIX "
-        "from the staged Windows application payload..."
-    )
-    result = run_command(command, cwd=project_root, env=environment, work=f"MPDEV {package_arch} MSI/MSIX", progress="1/1")
-    if result != 0:
-        log_err(f"Master Packager Dev failed to build Windows MSI/MSIX (exit code {result}).")
-        return result, None
-
-    packages: Dict[str, Path] = {}
-    for extension in ("msi", "msix"):
-        candidates = sorted(
-            path for path in output_dir.glob(f"*.{extension}")
-            if path.is_file() and path.stat().st_size >= 1024 * 1024
-        )
-        if len(candidates) != 1:
-            log_err(
-                f"MPDEV must produce exactly one non-empty .{extension.upper()} package; "
-                f"found {len(candidates)} in {output_dir}."
-            )
-            return 1, None
-        packages[extension] = candidates[0]
-        log_ok(f"Created MPDEV {extension.upper()}: {candidates[0]} ({candidates[0].stat().st_size:,} bytes)")
-
-    return 0, packages
-
 
 
 def ensure_cargo_in_path() -> None:
@@ -2865,13 +2634,6 @@ def build_local_store_package(
         if target.platform != "windows":
             log_err("Microsoft Store MSIX packaging is supported only from a native Windows build host.")
             return 2
-        mpdev = find_master_packager_dev_cli()
-        if mpdev is None:
-            log_err(
-                "Master Packager Dev is required for Microsoft Store MSIX packaging. "
-                "Install it with 'winget install --id MasterPackager.MasterPackagerDev --exact'."
-            )
-            return 1
         if not already_compiled:
             result = run_build_or_dev(
                 project_root=project_root,
@@ -2885,54 +2647,19 @@ def build_local_store_package(
                 return result
 
         app_dir = project_root / "build" / "dist" / target.output_name / "app"
-        platform_name = target.architecture
-        mpdev_platform = mpdev_platform_name(platform_name)
-        stage_command = [
+        command = [
             sys.executable,
             str(project_root / "tools" / "package_windows_store.py"),
             "--app-dir", str(app_dir),
-            "--platform", platform_name,
+            "--platform", target.architecture,
         ]
-        staged = run_command(stage_command, cwd=project_root, work="Stage Microsoft Store app payload", progress="1/2")
-        if staged != 0:
-            return staged
-
-        manifest = cargo_target_root(project_root) / "windows-store" / "package.json"
-        output_dir = project_root / "build" / "dist" / "store" / "msix"
-        output_dir.mkdir(parents=True, exist_ok=True)
-        for existing in output_dir.glob("*.msix"):
-            if existing.stem.casefold().endswith(f"_{mpdev_platform.casefold()}"):
-                existing.unlink()
-        environment = os.environ.copy()
-        environment["GITMANAGER_APP_SOURCE"] = str(
-            (cargo_target_root(project_root) / "windows-store" / "source").resolve()
+        log_info("Building an unsigned Microsoft Store MSIX with the Windows SDK MakeAppx tool...")
+        return run_command(
+            command,
+            cwd=project_root,
+            work=f"Build Microsoft Store {target.architecture} MSIX",
+            progress="1/1",
         )
-        if not (Path(environment["GITMANAGER_APP_SOURCE"]) / "gitmanager.exe").is_file():
-            log_err("The staged Microsoft Store app payload is missing gitmanager.exe.")
-            return 1
-        command = [
-            str(mpdev), "build", str(manifest),
-            "--working-dir", str(project_root),
-            "--use-msbuild-message-format", "true",
-        ]
-        log_info(f"Building the Microsoft Store {platform_name} MSIX locally with MPDEV...")
-        result = run_command(
-            command, cwd=project_root, env=environment,
-            work=f"Build Microsoft Store {platform_name} MSIX", progress="2/2",
-        )
-        if result != 0:
-            return result
-        packages = sorted(
-            path for path in output_dir.glob("*.msix")
-            if path.is_file()
-            and path.stem.casefold().endswith(f"_{mpdev_platform.casefold()}")
-            and path.stat().st_size > 1024 * 1024
-        )
-        if len(packages) != 1:
-            log_err(f"Expected one non-empty Microsoft Store MSIX; found {len(packages)} in {output_dir}.")
-            return 1
-        log_ok(f"Created Microsoft Store MSIX: {packages[0]} ({packages[0].stat().st_size:,} bytes)")
-        return 0
 
     log_err(f"Unsupported local store build selection: {store}")
     return 2
@@ -2943,7 +2670,6 @@ def publish_build_outputs(
     project_root: Path,
     release: bool,
     bundle: bool,
-    include_mpdev: bool = False,
     bundle_formats: Optional[str] = None,
 ) -> int:
     """Copy target outputs out of Cargo's cache into a stable build/dist layout."""
@@ -3005,12 +2731,6 @@ def publish_build_outputs(
                 return 1
             installer_dir = output_root / "installer"
             shutil.copytree(bundle_source, installer_dir)
-            if target.platform == "windows" and include_mpdev:
-                mpdev_outputs = cargo_target_root(project_root) / "windows-installers"
-                for pattern in ("*.msi", "*.msix"):
-                    for package in sorted(mpdev_outputs.glob(pattern)):
-                        if package.is_file() and package.stat().st_size > 0:
-                            shutil.copy2(package, installer_dir / package.name)
             log_ok(f"Published installer bundles: {installer_dir}")
 
         suffix = ".exe" if target.platform == "windows" else ""
@@ -3030,7 +2750,7 @@ def publish_build_outputs(
             f"crash_helper{suffix}",
             f"gitmanager.server{suffix}",
             f"gitmanager.service{suffix}",
-            setup_alias,
+            *((setup_alias,) if bundle and target.platform == "windows" else ()),
         )
         app_dir = output_root / "app"
         app_dir.mkdir(parents=True, exist_ok=True)
@@ -3094,7 +2814,7 @@ def package_local_target(
     if target.platform == "windows":
         # CPython is staged in a shared source directory. Restore the selected
         # target's runtime after the whole compile matrix, before Tauri bundles
-        # or MPDEV copies resources for this architecture.
+        # or app publishing copies resources for this architecture.
         runtime_result = prepare_windows_python_runtime(project_root)
         if runtime_result != 0:
             return runtime_result
@@ -3121,56 +2841,35 @@ def package_local_target(
     if bundle_result != 0:
         return bundle_result
 
-    include_mpdev = False
     if target.platform == "windows":
         if name_windows_setup_installer(project_root, release) is None:
             return 1
-        stage_result = stage_windows_mpdev_package(project_root, toolchain_arg, release)
+        stage_result = stage_windows_app_payload(project_root, toolchain_arg, release)
         if stage_result != 0:
             return stage_result
-        manifest_result, manifest = prepare_master_packager_manifest(project_root)
-        if manifest_result != 0 or manifest is None:
-            return manifest_result or 1
-        if os.environ.get("GITMANAGER_DEFER_MPDEV_PACKAGING") == "1":
-            log_info(
-                "MPDEV manifest is ready; release signing runs before MSI/MSIX generation."
-            )
-        else:
-            mpdev_result, packages = build_master_packager_installers(project_root, manifest)
-            if mpdev_result != 0 or not packages:
-                return mpdev_result or 1
-            include_mpdev = True
 
     return publish_build_outputs(
         project_root,
         release,
         True,
-        include_mpdev,
         bundle_formats="deb,rpm" if target.platform == "linux" and target.triple == "armv7-unknown-linux-gnueabihf" else None,
     )
 
 
 @tracked_work("Native build pipeline")
 def verify_windows_installer_tools() -> int:
-    """Fail before compilation when a required Windows installer tool is unavailable."""
+    """Fail before compilation when NSIS is unavailable for a Windows installer build."""
     if platform.system() != "Windows":
         return 0
 
     refresh_windows_packaging_path()
-    mpdev_cli = find_master_packager_dev_cli()
-    if mpdev_cli is None:
-        log_err(
-            "Master Packager Dev is mandatory for Windows MSI/MSIX builds. "
-            "Install it with 'winget install --id MasterPackager.MasterPackagerDev --exact'."
-        )
-        return 1
     nsis_available = bool(shutil.which("makensis")) or any(
         (directory / "makensis.exe").is_file()
         for directory in windows_packaging_search_directories()
     )
     if not nsis_available:
         log_err(
-            "NSIS is required as the fallback Windows setup installer. "
+            "NSIS is required to create the Windows setup executable. "
             "Install it with 'winget install --id NSIS.NSIS --exact' "
             "or run 'py build.py setup-packaging-tools'."
         )
@@ -3255,36 +2954,19 @@ def run_build_or_dev(
         if rc != 0 or mode != "build":
             return rc
 
-        # Stage the Windows app resources for both app-only and installer outputs.
+        # Stage the complete Windows app payload for publishing and optional Store packaging.
         if platform.system() == "Windows":
-            stage_result = stage_windows_mpdev_package(project_root, toolchain_arg, release)
+            stage_result = stage_windows_app_payload(project_root, toolchain_arg, release)
             if stage_result != 0:
                 return stage_result
 
-        # NSIS remains the fallback setup executable. MPDEV is the required
-        # producer of both Windows MSI and MSIX installers for every Windows
-        # architecture selected by the local build script.
-        include_mpdev = False
         if bundle and platform.system() == "Windows":
             if name_windows_setup_installer(project_root, release) is None:
                 return 1
-            manifest_result, mpdev_manifest = prepare_master_packager_manifest(project_root)
-            if manifest_result != 0 or mpdev_manifest is None:
-                return manifest_result or 1
-            if os.environ.get("GITMANAGER_DEFER_MPDEV_PACKAGING") == "1":
-                # Release CI signs the staged binaries before it invokes MPDEV.
-                # Ordinary local builds always package MSI/MSIX immediately.
-                log_info("MPDEV manifest is ready; release signing runs before MSI/MSIX generation.")
-            else:
-                mpdev_result, mpdev_packages = build_master_packager_installers(project_root, mpdev_manifest)
-                if mpdev_result != 0 or not mpdev_packages:
-                    return mpdev_result or 1
-                include_mpdev = True
         if publish_build_outputs(
             project_root,
             release,
             bundle,
-            include_mpdev,
             bundle_formats=bundle_formats,
         ) != 0:
             return 1
@@ -3351,7 +3033,7 @@ def main() -> int:
     parser.add_argument(
         "--install-packaging-tools",
         action="store_true",
-        help="Install the required Windows MPDEV packager and NSIS fallback through WinGet.",
+        help="Install the NSIS Windows installer compiler through WinGet.",
     )
     parser.add_argument(
         "-build", "--build",
@@ -3365,11 +3047,6 @@ def main() -> int:
         choices=["installer", "app"],
         default="installer",
         help="Output type: installer (default) or app (no installer bundle).",
-    )
-    parser.add_argument(
-        "--master-packager",
-        action="store_true",
-        help="Compatibility flag. MPDEV always builds Windows MSI and MSIX for --type=installer; this option is no longer required.",
     )
     parser.add_argument(
         "-store", "--store",
@@ -3493,15 +3170,6 @@ def main() -> int:
 
     if args.mode == "build":
         if args.store_target:
-            if args.store_target == "msix":
-                refresh_windows_packaging_path()
-                if find_master_packager_dev_cli() is None:
-                    log_err(
-                        "Master Packager Dev is required for Microsoft Store MSIX packaging. "
-                        "Install it with 'winget install --id MasterPackager.MasterPackagerDev --exact'."
-                    )
-                    return 1
-
             compile_results = []
             log_work(
                 "Store build pipeline",
