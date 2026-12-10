@@ -3293,7 +3293,7 @@ def run_build_or_dev(
         return 1
 
     if mode in ("build", "dev"):
-        sidecar_result = build_gitm_sidecar(project_root, toolchain_arg, release)
+        sidecar_result = build_gitm_sidecar(project_root, toolchain_arg, release, ui_backend="tauri")
         if sidecar_result != 0:
             return sidecar_result
 
