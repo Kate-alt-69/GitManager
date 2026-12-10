@@ -1468,8 +1468,8 @@ def run_capture(cmd: List[str], cwd: Optional[Path] = None) -> Tuple[int, str, s
 
 
 @tracked_work("Cargo dependency graph audit")
-def report_dependency_count(project_root: Path, toolchain_arg: str) -> None:
-    """Count the actual build graphs for the app and its packaged sidecars.
+def report_dependency_count(project_root: Path, toolchain_arg: str, ui_backend: str = "gpui") -> None:
+    """Count the actual build graphs for the selected app and packaged sidecars.
 
     Cargo's progress bar reports compilation units (including build scripts and
     proc-macro targets), not unique crates. This report uses package-scoped
@@ -1487,8 +1487,9 @@ def report_dependency_count(project_root: Path, toolchain_arg: str) -> None:
     if toolchain_arg:
         command_prefix.append(toolchain_arg)
 
+    app_package = "gitmanager-ui" if ui_backend == "gpui" else "git-manager"
     package_graphs: Dict[str, set] = {}
-    for package in ("git-manager", "gitm-cli", "gitmanager-setup", "crash-helper", "gitmanager-server"):
+    for package in (app_package, "gitm-cli", "gitmanager-setup", "crash-helper", "gitmanager-server"):
         command = command_prefix + [
             "tree",
             "--package", package,
@@ -1510,13 +1511,13 @@ def report_dependency_count(project_root: Path, toolchain_arg: str) -> None:
         package_graphs[package] = packages
         log_info(f"{package}: {len(packages)} unique normal/build packages for {target_triple}.")
 
-    app_count = len(package_graphs.get("git-manager", set()))
+    app_count = len(package_graphs.get(app_package, set()))
     sidecar_packages = (
         package_graphs.get("gitm-cli", set())
         | package_graphs.get("gitmanager-setup", set())
         | package_graphs.get("crash-helper", set())
         | package_graphs.get("gitmanager-server", set())
-    ) - package_graphs.get("git-manager", set())
+    ) - package_graphs.get(app_package, set())
     complete_build_packages = set().union(*package_graphs.values()) if package_graphs else set()
 
     if app_count:
@@ -3566,7 +3567,7 @@ def main() -> int:
     if toolchain_arg is None:
         return 1
 
-    report_dependency_count(project_root, toolchain_arg)
+    report_dependency_count(project_root, toolchain_arg, ui_backend=args.ui)
     log_info(
         "Cargo's n/N progress meter counts compilation units (including build scripts and "
         "host/target variants), not unique crates; use the package-scoped dependency graph counts above."
