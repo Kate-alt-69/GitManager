@@ -1,7 +1,7 @@
 //! Persisted repository index and lightweight UI-facing summaries.
 //!
 //! The desktop UI can read this module without linking the directory traversal
-//! engine, which is enabled only for the standalone gitmanager.service crate.
+//! engine, which is enabled only for the standalone gitmanager.server crate.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
