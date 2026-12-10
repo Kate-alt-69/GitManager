@@ -70,7 +70,10 @@ mod tests {
         assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager.server.exe"));
         assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager-server"));
         assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager-server.exe"));
+        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager.service.exe"));
+        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager.service"));
         assert!(super::is_core_service_command(r"flatpak run --command=gitmanager.server com.gitmanager.desktop"));
+        assert!(super::is_core_service_command(r"flatpak run --command=gitmanager.service com.gitmanager.desktop"));
         assert!(!super::is_core_service_command(r"/opt/gitmanager/git-manager-server"));
     }
 
