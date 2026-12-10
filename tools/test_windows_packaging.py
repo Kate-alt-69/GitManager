@@ -232,17 +232,29 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn("core service PID", supervisor)
         self.assertIn("core_service_log_tail()", supervisor)
 
-    def test_store_msix_requires_both_partner_center_identity_values(self):
-        with self.assertRaisesRegex(ValueError, "Set both MSIX_PUBLISHER"):
-            validate_store_identity("CN=Publisher", "")
-        with self.assertRaisesRegex(ValueError, "Set both MSIX_PUBLISHER"):
-            validate_store_identity("", "StoreIdentity")
-        self.assertEqual(validate_store_identity(" CN=Publisher ", " StoreIdentity "), ("CN=Publisher", "StoreIdentity"))
+    def test_store_msix_requires_all_partner_center_identity_values(self):
+        valid = ("CN=Publisher", "StoreIdentity", "Kastrick", "GitManager")
+        for index in range(4):
+            values = list(valid)
+            values[index] = ""
+            with self.subTest(missing=index), self.assertRaisesRegex(ValueError, "exact values from Partner Center"):
+                validate_store_identity(*values)
+        self.assertEqual(validate_store_identity(*valid), valid)
 
     def test_store_msix_manifest_escapes_identity_and_uses_four_part_version(self):
         template = (ROOT / "installer" / "store" / "msix" / "AppxManifest.xml").read_text(encoding="utf-8")
-        rendered = render_appx_manifest(template, "CN=Kastrick & Co", "Store.Identity", "1.2.3", "arm64")
+        rendered = render_appx_manifest(
+            template,
+            "CN=Kastrick & Co",
+            "Store.Identity",
+            "Kastrick & Co",
+            "GitManager & Tools",
+            "1.2.3",
+            "arm64",
+        )
         self.assertIn('Publisher="CN=Kastrick &amp; Co"', rendered)
+        self.assertIn('PublisherDisplayName="Kastrick &amp; Co"', rendered)
+        self.assertIn('DisplayName="GitManager &amp; Tools"', rendered)
         self.assertIn('Name="Store.Identity"', rendered)
         self.assertIn('Version="1.2.3.0"', rendered)
         self.assertIn('ProcessorArchitecture="arm64"', rendered)
@@ -262,7 +274,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
 
     def test_store_msix_has_its_own_identity_manifest(self):
         manifest = (ROOT / "installer" / "store" / "msix" / "AppxManifest.xml").read_text(encoding="utf-8")
-        for token in ("__IDENTITY_NAME__", "__PUBLISHER__", "__VERSION__", "__ARCHITECTURE__"):
+        for token in ("__IDENTITY_NAME__", "__PUBLISHER__", "__PUBLISHER_DISPLAY_NAME__", "__DISPLAY_NAME__", "__VERSION__", "__ARCHITECTURE__"):
             self.assertIn(token, manifest)
         self.assertNotIn("Master Packager", manifest)
 
