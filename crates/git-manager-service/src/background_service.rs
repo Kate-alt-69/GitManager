@@ -25,6 +25,7 @@ use crash_helper::start_service_control_server;
 const PREFERENCE_REFRESH: Duration = Duration::from_secs(30);
 const REMOTE_UPDATE_INTERVAL: Duration = Duration::from_secs(120);
 const CLOUD_ARCHIVE_SYNC_INTERVAL: Duration = Duration::from_secs(300);
+const PULL_REQUEST_MONITOR_INTERVAL: Duration = Duration::from_secs(300);
 
 fn retry_cloud_archive_sync(archive_root: &str) {
 	match archive::archive_cloud_storage_info(Path::new(archive_root)) {
@@ -90,6 +91,7 @@ where
 	// Keep the first remote update discovery out of application/service startup.
 	let mut last_remote_check = Instant::now();
 	let mut last_cloud_archive_sync = Instant::now() - CLOUD_ARCHIVE_SYNC_INTERVAL;
+	let mut last_pull_request_monitor = Instant::now() - PULL_REQUEST_MONITOR_INTERVAL;
 
 	loop {
 		if service_control.shutdown_requested() || external_stop.load(Ordering::Acquire) {
@@ -119,6 +121,7 @@ where
 			// Avoid a burst of remote checks or cloud writes on recovery.
 			last_remote_check = Instant::now();
 			last_cloud_archive_sync = Instant::now();
+			last_pull_request_monitor = Instant::now();
 			eprintln!("GitManager background service: suspension ended; resuming.");
 			was_suspended = false;
 			thread::sleep(Duration::from_millis(300));
@@ -208,6 +211,18 @@ where
 						retry_cloud_archive_sync(&preferences.archive_root);
 					}
 					last_cloud_archive_sync = Instant::now();
+				}
+
+				// GitHub pull-request monitoring is independent from local Git
+				// remote-ref checks and never mutates repositories.
+				if last_pull_request_monitor.elapsed() >= PULL_REQUEST_MONITOR_INTERVAL {
+					if !service_control.is_suspended() && !external_stop.load(Ordering::Acquire) {
+						match crate::pull_request_monitor::refresh() {
+							Ok(summary) => eprintln!("GitManager core service: {summary}"),
+							Err(error) => eprintln!("GitManager core service: pull-request monitor failed: {error}"),
+						}
+					}
+					last_pull_request_monitor = Instant::now();
 				}
 
 				// Keep an explicit request pending during suspension. The service
