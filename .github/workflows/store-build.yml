@@ -53,6 +53,48 @@ jobs:
           python tools/test_windows_packaging.py
           python tools/test_build_environment.py
 
+  windows-nsis-smoke:
+    name: Build and verify the real Windows NSIS installer
+    runs-on: windows-latest
+    steps:
+      - name: Check out GitManager
+        uses: actions/checkout@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install NSIS
+        run: winget install --id NSIS.NSIS --exact --silent --accept-package-agreements --accept-source-agreements
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@1.100.0
+
+      - name: Build the Windows NSIS installer
+        env:
+          GITMANAGER_SKIP_CLOUD_NODE_BUNDLE: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python build.py --build='windows(10,x64)' --type=installer --install-tauri-cli
+
+      - name: Verify the production installer output
+        shell: pwsh
+        run: |
+          $installerDir = "build/dist/windows-x64/installer"
+          $installer = Join-Path $installerDir "GitManager-Setup.exe"
+          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw "The NSIS installer is missing." }
+          if ((Get-Item -LiteralPath $installer).Length -lt 1MB) { throw "The NSIS installer is unexpectedly small." }
+          $installers = @(Get-ChildItem -LiteralPath $installerDir -File -Filter "*.exe")
+          if ($installers.Count -ne 1) { throw "Expected exactly one NSIS setup executable; found $($installers.Count)." }
+          $legacy = @(Get-ChildItem -LiteralPath $installerDir -File | Where-Object { $_.Extension -in @(".msi", ".msix") })
+          if ($legacy.Count -ne 0) { throw "Unexpected MSI/MSIX in the normal installer output: $($legacy.Name -join ', ')" }
+          Write-Host "Verified NSIS installer: $installer"
+
   windows-msix-smoke:
     name: Build and verify a synthetic unsigned Store MSIX
     runs-on: windows-latest
@@ -87,10 +129,47 @@ jobs:
         run: |
           python tools/package_windows_store.py --app-dir "$env:RUNNER_TEMP\gitmanager-msix-fixture" --output-dir "$env:RUNNER_TEMP\gitmanager-msix-out" --platform x64
 
-      - name: Verify MSIX package layout
+      - name: Verify MSIX package layout and identity
         shell: pwsh
         run: |
           $package = Join-Path $env:RUNNER_TEMP "gitmanager-msix-out/GitManager_1.0.0.0_x64.msix"
           if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw "MakeAppx did not produce the expected MSIX." }
-          python -c "import sys, zipfile; p=sys.argv[1]; z=zipfile.ZipFile(p); required=['AppxManifest.xml','Assets/StoreLogo.png','Assets/Square44x44Logo.png','Assets/Square150x150Logo.png','gitmanager.exe','resources/gitmanager.server.exe','resources/python/python.exe']; missing=[n for n in required if n not in z.namelist()]; print('MSIX entries:', len(z.namelist())); print('Missing:', missing); sys.exit(bool(missing))" $package
+          @'
+          import sys
+          import zipfile
+          from xml.etree import ElementTree
+
+          package = zipfile.ZipFile(sys.argv[1])
+          entries = set(package.namelist())
+          required = [
+              "AppxManifest.xml",
+              "Assets/StoreLogo.png",
+              "Assets/Square44x44Logo.png",
+              "Assets/Square150x150Logo.png",
+              "gitmanager.exe",
+              "resources/gitm.exe",
+              "resources/gitmanager-setup.exe",
+              "resources/crash_helper.exe",
+              "resources/gitmanager.server.exe",
+              "resources/gitmanager.service.exe",
+              "resources/python/python.exe",
+              "resources/python/python314.zip",
+              "resources/python/python314._pth",
+              "resources/tools/gitmanager_cleaner.py",
+          ]
+          missing = [name for name in required if name not in entries]
+          if missing:
+              raise SystemExit("Missing MSIX entries: " + ", ".join(missing))
+          if any(name.lower().endswith((".msi", ".msix")) for name in entries):
+              raise SystemExit("The Store package must not contain nested installer packages.")
+          manifest = package.read("AppxManifest.xml")
+          root = ElementTree.fromstring(manifest)
+          text = manifest.decode("utf-8")
+          for value in ("GitManager.CI", "CN=GitManager CI", "Kastrick CI", "GitManager CI", "x64"):
+              if value not in text:
+                  raise SystemExit("MSIX manifest is missing expected identity value: " + value)
+          if "__" in text:
+              raise SystemExit("MSIX manifest still contains unresolved template placeholders.")
+          print("Verified MSIX entries:", len(entries))
+          '@ | python - $package
 
