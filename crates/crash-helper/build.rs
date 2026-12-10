@@ -1,6 +1,7 @@
 use std::process::Command;
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=GITMANAGER_BUILD_SHA");
     let supplied = std::env::var("GITMANAGER_BUILD_SHA").ok();
     let from_git = Command::new("git")
         .args(["rev-parse", "HEAD"])
