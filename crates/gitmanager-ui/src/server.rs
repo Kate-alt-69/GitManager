@@ -132,7 +132,7 @@ pub struct GitManagerServer;
 impl GitManagerServer {
     pub fn load_workspace() -> Result<WorkspaceSnapshot, String> {
         // One authenticated request returns the complete UI snapshot and the
-        // service status from the same response frame.
+        // server status from the same response frame.
         let (server, payload) = crash_helper::service_load_workspace_snapshot()?;
         if server.service_generation < crash_helper::SERVICE_GENERATION
             || server.protocol_version < crash_helper::SERVICE_PROTOCOL_VERSION
@@ -150,7 +150,7 @@ impl GitManagerServer {
         let accounts = decode_field(&payload, "accounts", "saved account metadata")?;
 
         Ok(WorkspaceSnapshot {
-            service,
+            server,
             repositories,
             tasks,
             notifications,
