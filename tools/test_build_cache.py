@@ -43,6 +43,23 @@ class WorkspaceBuildCacheTests(unittest.TestCase):
                 )
             self.assertNotEqual(first, changed)
 
+    def test_fingerprint_changes_when_build_commit_changes(self):
+        with tempfile.TemporaryDirectory(prefix="gitmanager-rust-cache-") as temporary:
+            root = Path(temporary)
+            self.make_workspace(root)
+            versions = self.rust_tool_versions()
+            with patch.dict("build.os.environ", {"GITMANAGER_BUILD_SHA": "a" * 40}, clear=False):
+                with patch("build.run_capture", side_effect=versions):
+                    first, _ = build.workspace_build_fingerprint(
+                        root, "x86_64-pc-windows-msvc", "release", ""
+                    )
+            with patch.dict("build.os.environ", {"GITMANAGER_BUILD_SHA": "b" * 40}, clear=False):
+                with patch("build.run_capture", side_effect=versions):
+                    changed, _ = build.workspace_build_fingerprint(
+                        root, "x86_64-pc-windows-msvc", "release", ""
+                    )
+            self.assertNotEqual(first, changed)
+
     def test_fingerprint_includes_compiler_environment(self):
         with tempfile.TemporaryDirectory(prefix="gitmanager-rust-cache-") as temporary:
             root = Path(temporary)
