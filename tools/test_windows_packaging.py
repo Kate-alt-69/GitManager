@@ -107,6 +107,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         hooks = (ROOT / "src-tauri" / "windows" / "hooks.nsh").read_text(encoding="utf-8")
 
         self.assertIn(r'USERNAME eq $%USERDOMAIN%\$%USERNAME%', hooks)
+        self.assertIn('schtasks.exe" /End /TN "GitManager Core Server"', hooks)
         self.assertIn('schtasks.exe" /End /TN "GitManager Core Service"', hooks)
         self.assertIn('"$R7" --stop-service', hooks)
         self.assertLess(hooks.index('"$R7" --stop-service'), hooks.index("legacy_process_cleanup:"))
@@ -120,10 +121,15 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
             "gitmanager.server-x86_64-pc-windows-msvc.exe",
             "gitmanager.server-i686-pc-windows-msvc.exe",
             "gitmanager.server-aarch64-pc-windows-msvc.exe",
+            "gitmanager.service.exe",
+            "gitmanager.service-x86_64-pc-windows-msvc.exe",
+            "gitmanager.service-i686-pc-windows-msvc.exe",
+            "gitmanager.service-aarch64-pc-windows-msvc.exe",
             "gitmanager-server.exe",
             "git-manager-server.exe",
         ):
             self.assertIn(f'/IM "{image}"', hooks)
+        self.assertIn('schtasks.exe" /Delete /TN "GitManager Core Server" /F', hooks)
         self.assertIn('schtasks.exe" /Delete /TN "GitManager Core Service" /F', hooks)
         self.assertIn('$UpdateMode <> 1', hooks)
         self.assertIn(r'IfFileExists "$INSTDIR\crash_helper.exe"', hooks)
@@ -197,6 +203,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         ):
             self.assertIn(sidecar, desktop["msi"]["detectRunningProcesses"])
         self.assertIn("GitManager Background Service", watcher_source)
+        self.assertIn("GitManager Core Server", watcher_source)
+        self.assertIn("GitManager Core Service", watcher_source)
         self.assertIn("gitmanager-updater.service", watcher_source)
         self.assertIn("com.gitmanager.updater", watcher_source)
         startup = watcher_source.split("pub fn ensure_required_service", 1)[1]
