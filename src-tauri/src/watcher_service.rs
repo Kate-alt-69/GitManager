@@ -612,7 +612,7 @@ pub fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> 
             "No process currently owns the service lock; crash_helper can retry service startup.".to_string()
         };
         let error = format!(
-            "GitManager core service did not become IPC-ready within {} seconds.
+            "GitManager core server did not become IPC-ready within {} seconds.
 
 {ownership}
 
@@ -653,7 +653,7 @@ The UI will not launch a duplicate service process.",
 
     let mut child = command.spawn().map_err(|error| {
         format!(
-            "Could not start required GitManager core service at {}: {error}
+            "Could not start required GitManager core server at {}: {error}
 
 {}",
             service_exe.display(),
@@ -699,7 +699,7 @@ The UI will not launch a duplicate service process.",
             }
 
             let error = format!(
-                "GitManager core service process exited before becoming ready ({exit}).
+                "GitManager core server process exited before becoming ready ({exit}).
 
 {}
 
@@ -712,7 +712,7 @@ Open Task Center → Service diagnostics for the full incident record.",
 
         if Instant::now() >= deadline {
             let error = format!(
-                "GitManager core service did not become ready within 20 seconds.
+                "GitManager core server did not become ready within 20 seconds.
 
 {}
 
@@ -726,7 +726,7 @@ The UI will keep its existing repository index and allow a service retry.",
     }
 }
 
-/// Registers or starts the dedicated service executable. The service remains
+/// Registers or starts the dedicated server executable. The service remains
 /// independent from the Tauri UI and crash_helper process.
 pub fn register_os_background_service(app_handle: AppHandle) -> Result<String, String> {
     let service_exe = resolve_background_service_executable(&app_handle)?;
@@ -947,7 +947,7 @@ WantedBy=default.target
                     .to_string(),
             );
         }
-        return Ok(format!("Registered and started the independent Linux systemd service at {}.", service_exe.display()));
+        return Ok(format!("Registered and started the independent Linux systemd server at {}.", service_exe.display()));
     }
 
     #[cfg(target_os = "macos")]
