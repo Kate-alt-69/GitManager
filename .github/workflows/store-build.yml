@@ -52,3 +52,42 @@ jobs:
           python tools/test_build_targets.py
           python tools/test_windows_packaging.py
           python tools/test_build_environment.py
+
+  windows-msix-smoke:
+    name: Build a synthetic unsigned Store MSIX
+    runs-on: windows-latest
+    steps:
+      - name: Check out GitManager
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create a minimal native app payload
+        shell: pwsh
+        run: |
+          $appDir = Join-Path $env:RUNNER_TEMP "gitmanager-msix-fixture"
+          New-Item -ItemType Directory -Force -Path $appDir | Out-Null
+          $payload = New-Object byte[] 4096
+          foreach ($name in @("gitmanager.exe", "gitm.exe", "gitmanager-setup.exe", "crash_helper.exe", "gitmanager.server.exe", "gitmanager.service.exe")) {
+            [IO.File]::WriteAllBytes((Join-Path $appDir $name), $payload)
+          }
+
+      - name: Build an unsigned MSIX with MakeAppx
+        env:
+          MSIX_PUBLISHER: "CN=GitManager CI"
+          MSIX_IDENTITY_NAME: "GitManager.CI"
+          MSIX_PUBLISHER_DISPLAY_NAME: "Kastrick CI"
+          MSIX_DISPLAY_NAME: "GitManager CI"
+        run: |
+          python tools/package_windows_store.py --app-dir "$env:RUNNER_TEMP\gitmanager-msix-fixture" --output-dir "$env:RUNNER_TEMP\gitmanager-msix-out" --platform x64
+
+      - name: Verify MSIX package layout
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP "gitmanager-msix-out/GitManager_1.0.0.0_x64.msix"
+          if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw "MakeAppx did not produce the expected MSIX." }
+          python -c "import sys, zipfile; p=sys.argv[1]; z=zipfile.ZipFile(p); required=['AppxManifest.xml','Assets/StoreLogo.png','Assets/Square44x44Logo.png','Assets/Square150x150Logo.png','gitmanager.exe','resources/gitmanager.server.exe','resources/python/python.exe']; missing=[n for n in required if n not in z.namelist()]; print('MSIX entries:', len(z.namelist())); print('Missing:', missing); sys.exit(bool(missing))" $package
+
