@@ -75,6 +75,15 @@ ${PREFIX}legacy_process_cleanup:
   Pop $R9
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "git-manager-server.exe"'
   Pop $R9
+  ; Stop the previous dotted executable during in-place upgrades.
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.service.exe"'
+  Pop $R9
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.service-x86_64-pc-windows-msvc.exe"'
+  Pop $R9
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.service-i686-pc-windows-msvc.exe"'
+  Pop $R9
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.service-aarch64-pc-windows-msvc.exe"'
+  Pop $R9
   Sleep 500
 ${PREFIX}stop_cleanup_done:
 !macroend
