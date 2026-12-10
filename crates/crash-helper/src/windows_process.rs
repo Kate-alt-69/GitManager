@@ -344,11 +344,11 @@ mod tests {
         use std::path::Path;
 
         assert_eq!(
-            normalized_image_path(Path::new(r"C:\Program Files\GitManager\gitmanager.service.exe")),
+            normalized_image_path(Path::new(r"C:\Program Files\GitManager\gitmanager.server.exe")),
             normalized_image_path(Path::new(r"c:/program files/gitmanager/GitManager.Service.exe")),
         );
         assert_ne!(
-            normalized_image_path(Path::new(r"C:\Program Files\GitManager\gitmanager.service.exe")),
+            normalized_image_path(Path::new(r"C:\Program Files\GitManager\gitmanager.server.exe")),
             normalized_image_path(Path::new(r"C:\Program Files\GitManager\gitmanager.exe")),
         );
     }
