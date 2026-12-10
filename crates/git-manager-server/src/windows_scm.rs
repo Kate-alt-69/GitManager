@@ -1,7 +1,7 @@
-//! Native Windows Service Control Manager (SCM) integration for `gitmanager.service`.
+//! Native Windows Service Control Manager (SCM) integration for `gitmanager.server`.
 //!
 //! This module implements a dual-mode Windows service entrypoint using direct
-//! `advapi32` FFI so `gitmanager.service` requires zero extra crates and remains
+//! `advapi32` FFI so `gitmanager.server` requires zero extra crates and remains
 //! compatible across Windows 7, 8, 8.1, 10, and 11:
 //! - When launched by Windows SCM (`services.msc` or `sc.exe start`), it
 //!   registers a control handler, reports `SERVICE_RUNNING` once the IPC pipe
@@ -122,7 +122,7 @@ mod imp {
 		}
 	}
 
-	/// SCM-invoked service entrypoint that runs the core service loop until stopped.
+	/// SCM-invoked service entrypoint that runs the core server loop until stopped.
 	unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
 		let service_name = wide_null(WINDOWS_SERVICE_NAME);
 		let handle = RegisterServiceCtrlHandlerExW(
@@ -170,7 +170,7 @@ mod imp {
 			return false;
 		}
 
-		eprintln!("GitManager core service: Windows SCM dispatcher returned error {error}; falling back to interactive user mode.");
+		eprintln!("GitManager core server: Windows SCM dispatcher returned error {error}; falling back to interactive user mode.");
 		false
 	}
 }
