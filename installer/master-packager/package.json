@@ -54,16 +54,16 @@
     "detectRunningProcesses": [
       "gitmanager.exe",
       "crash_helper.exe",
-      "gitmanager.service.exe",
+      "gitmanager.server.exe",
       "git-manager.exe",
-      "git-manager-service.exe",
-      "gitmanager-service.exe",
+      "git-manager-server.exe",
+      "gitmanager-server.exe",
       "crash_helper-x86_64-pc-windows-msvc.exe",
       "crash_helper-i686-pc-windows-msvc.exe",
       "crash_helper-aarch64-pc-windows-msvc.exe",
-      "gitmanager.service-x86_64-pc-windows-msvc.exe",
-      "gitmanager.service-i686-pc-windows-msvc.exe",
-      "gitmanager.service-aarch64-pc-windows-msvc.exe",
+      "gitmanager.server-x86_64-pc-windows-msvc.exe",
+      "gitmanager.server-i686-pc-windows-msvc.exe",
+      "gitmanager.server-aarch64-pc-windows-msvc.exe",
       "gitm.exe"
     ],
     "packageDependencies": [
