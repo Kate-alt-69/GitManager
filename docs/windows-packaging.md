@@ -43,10 +43,12 @@ Build a Microsoft Store MSIX:
 ```powershell
 $env:MSIX_PUBLISHER = "CN=Your exact Partner Center publisher"
 $env:MSIX_IDENTITY_NAME = "YourPartnerCenterIdentityName"
+$env:MSIX_PUBLISHER_DISPLAY_NAME = "Your Partner Center publisher display name"
+$env:MSIX_DISPLAY_NAME = "Your reserved Store app name"
 py build.py --store=msix
 ```
 
-Both Store values are mandatory and must match Partner Center exactly. The Store package is intentionally unsigned; Microsoft applies its trusted signature after certification. A Partner Center account does not issue a reusable code-signing PFX. Do not use the Store package as an unsigned sideloadable package.
+All four Store values are mandatory: identity name, publisher distinguished name, publisher display name and reserved app display name. They must match Partner Center exactly. The Store package is intentionally unsigned; Microsoft applies its trusted signature after certification. A Partner Center account does not issue a reusable code-signing PFX. Do not use the Store package as an unsigned sideloadable package.
 
 The normal NSIS path and Store MSIX path are separate. Use NSIS for local installs, upgrades and uninstall testing. Use the MSIX output for Partner Center submission.
 
