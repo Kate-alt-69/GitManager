@@ -10,7 +10,7 @@ Run each command on its native operating system:
 # On Linux: build a Flatpak bundle from the local Linux DEB
 py build.py --store=flatpak
 
-# On Windows: build the Partner Center-aware Store MSIX with MPDEV
+# On Windows: build the unsigned Partner Center-ready Store MSIX with MakeAppx
 py build.py --store=msix
 ```
 
