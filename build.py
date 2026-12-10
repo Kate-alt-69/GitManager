@@ -2603,10 +2603,14 @@ def build_gitm_sidecar(
         # or under its resources directory. Keep development sidecars beside
         # the Cargo-built executable; published app payloads use resources/.
         try:
-            for source_path, _ in artifacts[:-1]:
-                destination = binary_dir / source_path.name
-                if source_path.resolve() != destination.resolve():
-                    shutil.copy2(source_path, destination)
+            for (_, staged_name), canonical_name in zip(
+                artifacts[:5],
+                ("gitm", "gitmanager-setup", "crash_helper", "gitmanager.server", "gitmanager.service"),
+            ):
+                shutil.copy2(
+                    sidecar_dir / staged_name,
+                    binary_dir / f"{canonical_name}{executable_suffix}",
+                )
         except OSError as error:
             log_err(f"Could not stage GPUI development sidecars beside the UI: {error}")
             return 1
