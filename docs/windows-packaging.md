@@ -85,7 +85,7 @@ build/
         GitManager_1.0.0.0_x64.msix
 ```
 
-The MSIX version is derived from `src-tauri/tauri.conf.json` and padded to four numeric components. The package identity and publisher are injected from Partner Center environment variables. The app manifest template is checked in at `installer/store/msix/AppxManifest.xml`; generated packages and logo assets stay under `build/`.
+The MSIX version is derived from `src-tauri/tauri.conf.json` and padded to four numeric components. Package identity, publisher, publisher display name and reserved app display name are injected from Partner Center environment variables. The app manifest template is checked in at `installer/store/msix/AppxManifest.xml`; generated packages and logo assets stay under `build/`.
 
 ## First-run setup companion
 
