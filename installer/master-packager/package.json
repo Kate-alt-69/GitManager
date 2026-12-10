@@ -33,7 +33,7 @@
       "internetClient",
       "privateNetworkClientServer"
     ],
-    "packageDescription": "GitManager \u2014 a native Git workspace manager by Kastrick.",
+    "packageDescription": "GitManager — a native Git workspace manager by Kastrick.",
     "digitalSignature": {
       "signWith": "GenerateTestCertificate",
       "timestampServer": "http://timestamp.acs.microsoft.com"
@@ -102,13 +102,7 @@
           "condition": "Installed",
           "sequence": "StartOfExecution",
           "continueOnError": true
-        }
-      ]
-    }
-  },
-  "installer": {
-    "customActions": {
-      "exe": [
+        },
         {
           "name": "ResetGitManagerFirstRunOnUninstall",
           "filePath": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
