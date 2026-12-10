@@ -82,11 +82,11 @@ See [Windows packaging](windows-packaging.md).
 Store/package-manager streams also run locally:
 
 ```powershell
-# Run on Linux to build a Flatpak bundle from the native DEB payload
-py build.py --store=flatpak
+# Legacy Tauri Flatpak build (run on Linux)
+py build.py --ui=tauri --store=flatpak
 
-# Run on Windows to build the Partner Center-aware Store MSIX
-py build.py --store=msix
+# Legacy Tauri Partner Center-aware Store MSIX (run on Windows)
+py build.py --ui=tauri --store=msix
 ```
 
 Flatpak requires `flatpak`, `flatpak-builder` and `dpkg-deb`; its packaging script installs the GNOME 51 runtime and SDK for the current user. The current legacy Microsoft Store path requires Windows and MPDEV; it is not wired to the default GPUI app. `--store=all` is intentionally rejected because Flatpak and Microsoft Store MSIX require different native operating systems; run the two commands on their respective machines. Homebrew/Linuxbrew remains deferred.
