@@ -957,35 +957,56 @@ def target_profile_dir(project_root: Path, release: bool = True) -> Path:
 
 
 def name_windows_setup_installer(project_root: Path, release: bool = True) -> Optional[Path]:
-    """Expose a stable, predictable setup.exe name after Tauri has bundled NSIS."""
+    """Give the current Tauri NSIS output one stable name without retaining duplicates."""
     if platform.system() != "Windows":
         return None
     output_dir = target_profile_dir(project_root, release) / "bundle" / "nsis"
     if not output_dir.is_dir():
         log_err(f"NSIS installer output directory does not exist: {output_dir}")
         return None
-    candidates = sorted(
+    candidates = [
         path for path in output_dir.glob("*-setup.exe")
-        if path.name.lower() != "gitmanager-setup.exe"
-    )
+        if path.name.casefold() != "gitmanager-setup.exe"
+        and path.is_file()
+    ]
     if not candidates:
-        existing = output_dir / "GitManager-Setup.exe"
-        if existing.is_file() and existing.stat().st_size > 0:
-            return existing
-        log_err("Tauri did not create an NSIS *-setup.exe. The Windows installer is missing.")
+        log_err("Tauri did not create a fresh NSIS *-setup.exe. The Windows installer is missing.")
         return None
-    source = candidates[0]
+
+    # Tauri can leave an older versioned installer beside the current one.
+    # Select the file written most recently, then move it so release artifacts
+    # contain exactly one setup executable.
+    source = max(candidates, key=lambda path: path.stat().st_mtime_ns)
     destination = output_dir / "GitManager-Setup.exe"
+    if source.stat().st_size < 1024 * 1024:
+        log_err(f"Tauri's NSIS installer is unexpectedly small: {source}")
+        return None
     try:
-        shutil.copy2(source, destination)
+        destination.unlink(missing_ok=True)
+        source.replace(destination)
     except OSError as exc:
-        log_err(f"Could not create GitManager-Setup.exe: {exc}")
+        log_err(f"Could not normalize the NSIS installer name: {exc}")
         return None
     if not destination.is_file() or destination.stat().st_size < 1024 * 1024:
         log_err("GitManager-Setup.exe is missing or unexpectedly small after bundling.")
         return None
     log_ok(f"Created Windows installer: {destination} ({destination.stat().st_size:,} bytes)")
     return destination
+
+
+def clear_windows_bundle_output(project_root: Path, target: BuildTarget, release: bool) -> int:
+    """Remove stale Windows bundle formats before producing the NSIS-only installer."""
+    if target.platform != "windows":
+        return 0
+    bundle_dir = target_profile_dir(project_root, release) / "bundle"
+    if not bundle_dir.exists():
+        return 0
+    try:
+        shutil.rmtree(bundle_dir)
+    except OSError as error:
+        log_err(f"Could not clear stale Windows installer output at {bundle_dir}: {error}")
+        return 1
+    return 0
 
 
 WINDOWS_PACKAGING_WINGET_PACKAGES = (
@@ -2548,6 +2569,9 @@ def run_tauri_bundle(
     bundle_formats: Optional[str] = None,
 ) -> int:
     """Bundle an already-compiled target without invoking Cargo compilation again."""
+    cleanup_result = clear_windows_bundle_output(project_root, target, release)
+    if cleanup_result != 0:
+        return cleanup_result
     command = ["cargo"]
     if toolchain_arg:
         command.append(toolchain_arg)
