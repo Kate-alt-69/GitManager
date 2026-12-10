@@ -912,6 +912,7 @@ def stage_windows_mpdev_package(project_root: Path, toolchain_arg: str, release:
         "gitmanager-setup.exe": sidecar_dir / f"gitmanager-setup-{triple}.exe",
         "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
         "gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe",
+        "gitmanager.service.exe": sidecar_dir / f"gitmanager.service-{triple}.exe",
     }
     missing = [name for name, source in sidecars.items() if not source.is_file()]
     if missing:
@@ -2450,6 +2451,12 @@ def build_gitm_sidecar(
             binary_dir / f"gitmanager-server{executable_suffix}",
             f"gitmanager.server-{binary_triple}{executable_suffix}",
         ),
+        # Compatibility alias: existing systemd/LaunchAgent registrations may
+        # still point at the old executable path after an in-place upgrade.
+        (
+            binary_dir / f"gitmanager-server{executable_suffix}",
+            f"gitmanager.service-{binary_triple}{executable_suffix}",
+        ),
     ]
 
     # tauri-build validates every externalBin path while compiling the desktop
@@ -3021,6 +3028,7 @@ def publish_build_outputs(
             f"gitmanager-setup{suffix}": sidecar_dir / f"gitmanager-setup-{target.triple}{suffix}",
             f"crash_helper{suffix}": sidecar_dir / f"crash_helper-{target.triple}{suffix}",
             f"gitmanager.server{suffix}": sidecar_dir / f"gitmanager.server-{target.triple}{suffix}",
+            f"gitmanager.service{suffix}": sidecar_dir / f"gitmanager.service-{target.triple}{suffix}",
         }
         names = (
             f"gitmanager{suffix}",
@@ -3028,6 +3036,7 @@ def publish_build_outputs(
             f"gitmanager-setup{suffix}",
             f"crash_helper{suffix}",
             f"gitmanager.server{suffix}",
+            f"gitmanager.service{suffix}",
             setup_alias,
         )
         app_dir = output_root / "app"
