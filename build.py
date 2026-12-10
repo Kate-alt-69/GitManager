@@ -2399,35 +2399,6 @@ def write_workspace_build_cache(
         temporary.unlink(missing_ok=True)
 
 
-def adopt_existing_workspace_build(
-    project_root: Path,
-    fingerprint: str,
-    inputs: List[Path],
-    artifacts: List[Tuple[Path, str]],
-    target_triple: str,
-    profile: str,
-    cache_path: Path,
-) -> bool:
-    """Adopt prior Cargo outputs only when Cargo fingerprints exist and outputs post-date inputs."""
-    profile_dir = target_profile_dir(project_root, release=(profile == "release"))
-    fingerprint_dir = profile_dir / ".fingerprint"
-    if not fingerprint_dir.is_dir() or not any(fingerprint_dir.iterdir()):
-        return False
-    if not inputs or any(not path.is_file() for path in inputs):
-        return False
-    try:
-        newest_input_ns = max(path.stat().st_mtime_ns for path in inputs)
-        for artifact_path, _ in artifacts:
-            if not artifact_path.is_file() or artifact_path.stat().st_size <= 0:
-                return False
-            if artifact_path.stat().st_mtime_ns < newest_input_ns:
-                return False
-        write_workspace_build_cache(
-            cache_path, fingerprint, artifacts, target_triple, profile
-        )
-        return True
-    except OSError:
-        return False
 
 
 @tracked_work("Sidecar build and staging")
@@ -2495,12 +2466,11 @@ def build_gitm_sidecar(
         return 1
 
     try:
-        fingerprint, build_inputs = workspace_build_fingerprint(
+        fingerprint, _ = workspace_build_fingerprint(
             project_root, binary_triple, profile, toolchain_arg
         )
     except (OSError, RuntimeError) as error:
         fingerprint = None
-        build_inputs = []
         log_warn(f"Rust build cache could not be validated; compiling normally: {error}")
 
     cache_path = workspace_build_cache_path(project_root, binary_triple, profile)
