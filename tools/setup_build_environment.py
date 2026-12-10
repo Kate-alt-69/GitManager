@@ -30,7 +30,6 @@ WINDOWS_VS_COMPONENTS = (
 
 WINDOWS_WINGET_PACKAGES = (
     ("Node.js 22", "OpenJS.NodeJS.22"),
-    ("Master Packager Dev", "MasterPackager.MasterPackagerDev"),
     ("NSIS", "NSIS.NSIS"),
 )
 
@@ -257,16 +256,6 @@ def _windows_package_available(package_id: str) -> bool:
         ])
 
     candidates = []
-    if package_id == "MasterPackager.MasterPackagerDev":
-        for root in roots:
-            candidates.extend([
-                root / "Master Packager Ltd" / "Master Packager Dev" / "mpdev.exe",
-                root / "Master Packager" / "Master Packager Dev" / "mpdev.exe",
-                root / "Master Packager Dev" / "mpdev.exe",
-                root / "mpdev.exe",
-            ])
-        return bool(shutil.which("mpdev") or shutil.which("mpdev.exe") or any(p.is_file() for p in candidates))
-
     if package_id == "NSIS.NSIS":
         for root in roots:
             candidates.extend([
@@ -697,7 +686,7 @@ def _setup_windows(
 ) -> int:
     winget = shutil.which("winget.exe") or shutil.which("winget")
     failures = []
-    target_description = "Windows MSI/MSIX and NSIS installers"
+    target_description = "Windows NSIS installer and Microsoft Store MSIX packaging"
 
     if not _visual_studio_ready():
         if _confirm_install(
@@ -929,9 +918,9 @@ def setup_build_environment(
             else:
                 outcomes.append(_setup_windows(windows_targets, default_yes=True))
         elif all_platform_request:
-            _log("Windows SDK/MSVC/MPDEV setup skipped: run setup-build-tools on a native Windows machine.")
+            _log("Windows SDK/MSVC setup skipped: run setup-build-tools on a native Windows machine.")
         else:
-            _log("Windows SDK/MSVC/MPDEV installs require a native Windows host. Run setup-build-tools on Windows.")
+            _log("Windows SDK/MSVC installs require a native Windows host. Run setup-build-tools on Windows.")
             outcomes.append(2)
 
     if "linux" in selected_platforms:
