@@ -1,4 +1,4 @@
-//! Headless background worker hosted by the standalone `gitmanager.service`
+//! Headless background worker hosted by the standalone `gitmanager.server`
 //! workspace package. The OS service manager or `crash_helper` launches this
 //! executable directly; it is not a child of the desktop UI.
 
@@ -32,7 +32,7 @@ fn retry_cloud_archive_sync(archive_root: &str) {
 		Ok(info) if info.configured => {
 			match archive::sync_archive_cloud_storage(Some(archive_root)) {
 				Ok(action) if action != "None" => {
-					eprintln!("GitManager core service: cloud archive sync {action}.");
+					eprintln!("GitManager core server: cloud archive sync {action}.");
 				}
 				Ok(_) => {}
 				Err(error) if error.contains("Another GitManager archive operation is already running") => {
@@ -40,13 +40,13 @@ fn retry_cloud_archive_sync(archive_root: &str) {
 					// The next five-minute cycle retries after that operation.
 				}
 				Err(error) => {
-					eprintln!("GitManager background service: cloud archive sync failed: {error}");
+					eprintln!("GitManager background server: cloud archive sync failed: {error}");
 				}
 			}
 		}
 		Ok(_) => {}
 		Err(error) => {
-			eprintln!("GitManager background service: cloud archive configuration check failed: {error}");
+			eprintln!("GitManager background server: cloud archive configuration check failed: {error}");
 		}
 	}
 }
@@ -62,7 +62,7 @@ fn repository_auto_update_enabled(repo_path: &str, repo_id: &str) -> bool {
 	})
 }
 
-/// Runs the core service loop until either an authenticated IPC shutdown or an
+/// Runs the core server loop until either an authenticated IPC shutdown or an
 /// external OS stop signal (`external_stop`, e.g. Windows SCM) is received.
 ///
 /// Calls `on_ready` immediately after the IPC control endpoint is bound so
@@ -72,14 +72,14 @@ where
 	F: FnOnce(),
 {
 	if let Err(error) = gitmanager_core::storage::ensure_data_layout() {
-		eprintln!("GitManager core service could not initialize its persistent data layout: {error}");
+		eprintln!("GitManager core server could not initialize its persistent data layout: {error}");
 		return 2;
 	}
 
 	let service_control = match start_service_control_server() {
 		Ok(server) => server,
 		Err(error) => {
-			eprintln!("GitManager background service could not start its control endpoint: {error}");
+			eprintln!("GitManager background server could not start its control endpoint: {error}");
 			return 2;
 		}
 	};
@@ -97,7 +97,7 @@ where
 		if service_control.shutdown_requested() || external_stop.load(Ordering::Acquire) {
 			if service_control.active_request_count() == 0 {
 				archive_watcher::stop_archive_watchers();
-				eprintln!("GitManager core service: graceful shutdown completed.");
+				eprintln!("GitManager core server: graceful shutdown completed.");
 				drop(service_control);
 				return 0;
 			}
@@ -110,7 +110,7 @@ where
 		if service_control.is_suspended() {
 			if !was_suspended {
 				archive_watcher::stop_archive_watchers();
-				eprintln!("GitManager background service: suspended by crash_helper; waiting for resume or timeout.");
+				eprintln!("GitManager background server: suspended by crash_helper; waiting for resume or timeout.");
 				was_suspended = true;
 			}
 			thread::sleep(Duration::from_secs(1));
@@ -122,7 +122,7 @@ where
 			last_remote_check = Instant::now();
 			last_cloud_archive_sync = Instant::now();
 			last_pull_request_monitor = Instant::now();
-			eprintln!("GitManager background service: suspension ended; resuming.");
+			eprintln!("GitManager background server: suspension ended; resuming.");
 			was_suspended = false;
 			thread::sleep(Duration::from_millis(300));
 		}
@@ -155,7 +155,7 @@ where
 				let persisted_index = match load_persisted_repository_index() {
 					Ok(index) => index,
 					Err(error) => {
-						eprintln!("GitManager core service: repository index could not be loaded and will be rebuilt: {error}");
+						eprintln!("GitManager core server: repository index could not be loaded and will be rebuilt: {error}");
 						None
 					}
 				};
@@ -166,7 +166,7 @@ where
 				let mut indexed_repositories = persisted_index.map(|index| index.repositories);
 				let scan_requested = service_control.take_scan_request();
 				if scan_requested || index_missing || scan_settings_changed {
-					eprintln!("GitManager core service: refreshing the repository index.");
+					eprintln!("GitManager core server: refreshing the repository index.");
 					service_control.set_indexing(true);
 					let report = scan_repositories_with_report(ScanOptions {
 						root_paths: preferences.scan_roots.clone(),
@@ -179,18 +179,18 @@ where
 						Ok(report) => match save_persisted_repository_index(&report, &scan_settings_hash) {
 							Ok(index) => {
 								eprintln!(
-									"GitManager core service: indexed {} repositories{}.",
+									"GitManager core server: indexed {} repositories{}.",
 									index.repositories.len(),
 									if index.truncated { " (safety limit reached)" } else { "" },
 								);
 								indexed_repositories = Some(index.repositories);
 							}
 							Err(error) => {
-								eprintln!("GitManager core service: could not save repository index: {error}");
+								eprintln!("GitManager core server: could not save repository index: {error}");
 							}
 						},
 						Err(error) => {
-							eprintln!("GitManager core service: repository indexing failed: {error}");
+							eprintln!("GitManager core server: repository indexing failed: {error}");
 						}
 					}
 				}
@@ -218,8 +218,8 @@ where
 				if last_pull_request_monitor.elapsed() >= PULL_REQUEST_MONITOR_INTERVAL {
 					if !service_control.is_suspended() && !external_stop.load(Ordering::Acquire) {
 						match crate::pull_request_monitor::refresh() {
-							Ok(summary) => eprintln!("GitManager core service: {summary}"),
-							Err(error) => eprintln!("GitManager core service: pull-request monitor failed: {error}"),
+							Ok(summary) => eprintln!("GitManager core server: {summary}"),
+							Err(error) => eprintln!("GitManager core server: pull-request monitor failed: {error}"),
 						}
 					}
 					last_pull_request_monitor = Instant::now();
@@ -275,7 +275,7 @@ where
 										// Do not mark this update as delivered when
 										// the persistent record could not be saved.
 										// The next service cycle retries publication.
-										eprintln!("GitManager core service: could not publish repository notification: {error}");
+										eprintln!("GitManager core server: could not publish repository notification: {error}");
 									}
 								}
 							}
@@ -288,7 +288,7 @@ where
 			Err(error) => {
 				// Do not discard an already-running watcher on a transient
 				// preference read/parse failure. A later iteration retries.
-				eprintln!("GitManager background service: could not load preferences: {error}");
+				eprintln!("GitManager background server: could not load preferences: {error}");
 			}
 		}
 
