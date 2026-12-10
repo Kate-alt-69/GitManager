@@ -7,12 +7,15 @@ on:
       - "tools/build_targets.py"
       - "tools/setup_build_environment.py"
       - "tools/test_build_environment.py"
+      - "tools/test_windows_packaging.py"
+      - "tools/test_build_targets.py"
       - "tools/prepare_msix_assets.ps1"
       - "tools/package_flatpak.py"
       - "tools/package_windows_store.py"
       - "installer/flatpak/**"
       - "installer/store/**"
       - ".github/workflows/store-build.yml"
+      - ".github/workflows/release.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}
@@ -34,7 +37,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate Python, JSON and AppStream metadata
+      - name: Validate Python and Appx/AppStream metadata
         run: |
           python -m py_compile build.py tools/build_targets.py tools/setup_build_environment.py tools/test_build_environment.py tools/package_flatpak.py tools/package_windows_store.py
           python -c "import xml.etree.ElementTree as ET; ET.parse('installer/store/msix/AppxManifest.xml'); ET.parse('installer/flatpak/com.gitmanager.desktop.metainfo.xml')"
