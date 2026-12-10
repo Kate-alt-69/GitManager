@@ -15,15 +15,15 @@ struct ConnectTarget {
 fn parse_connect_target(value: &str) -> Result<ConnectTarget, String> {
     let mut parts = value.splitn(3, '-');
     let process_id = parts.next()
-        .ok_or_else(|| "The service connect target is missing its process ID.".to_string())?
+        .ok_or_else(|| "The server connect target is missing its process ID.".to_string())?
         .parse::<u32>()
-        .map_err(|_| "The service connect target contains an invalid process ID.".to_string())?;
+        .map_err(|_| "The server connect target contains an invalid process ID.".to_string())?;
     let build_sha = parts.next()
-        .ok_or_else(|| "The service connect target is missing its build SHA.".to_string())?
+        .ok_or_else(|| "The server connect target is missing its build SHA.".to_string())?
         .to_string();
     let application_path = parts.next()
         .filter(|path| !path.trim().is_empty())
-        .ok_or_else(|| "The service connect target is missing the main binary path.".to_string())?;
+        .ok_or_else(|| "The server connect target is missing the main binary path.".to_string())?;
 
     Ok(ConnectTarget {
         process_id,
@@ -60,7 +60,7 @@ fn main() {
 
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     if let Err(error) = validate_ipc_arguments(&arguments) {
-        eprintln!("gitmanager.service: {error}");
+        eprintln!("gitmanager.server: {error}");
         std::process::exit(2);
     }
 
@@ -76,7 +76,7 @@ mod tests {
     fn connect_target_preserves_hyphens_in_the_binary_path() {
         let target = parse_connect_target(
             "4812-0123456789abcdef0123456789abcdef01234567-C:/Program Files/Git-Manager/gitmanager.exe"
-        ).expect("parse service connect target");
+        ).expect("parse server connect target");
         assert_eq!(target.process_id, 4812);
         assert_eq!(target.build_sha, "0123456789abcdef0123456789abcdef01234567");
         assert_eq!(

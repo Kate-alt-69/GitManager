@@ -8,7 +8,7 @@ members = [
     "crates/gitm-cli",
     "crates/gitmanager-setup",
     "crates/crash-helper",
-    "crates/git-manager-service",
+    "crates/git-manager-server",
     "crates/gitmanager-core",
     "crates/gitmanager-ui",
 ]
