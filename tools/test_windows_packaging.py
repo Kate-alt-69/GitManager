@@ -196,6 +196,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn("gitmanager.exe", desktop["msi"]["detectRunningProcesses"])
         self.assertIn("crash_helper.exe", desktop["msi"]["detectRunningProcesses"])
         self.assertIn("gitmanager.server.exe", desktop["msi"]["detectRunningProcesses"])
+        self.assertIn("gitmanager.service.exe", desktop["msi"]["detectRunningProcesses"])
         self.assertIn("gitmanager-server.exe", desktop["msi"]["detectRunningProcesses"])
         for sidecar in (
             "crash_helper-x86_64-pc-windows-msvc.exe",
@@ -204,6 +205,9 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
             "gitmanager.server-x86_64-pc-windows-msvc.exe",
             "gitmanager.server-i686-pc-windows-msvc.exe",
             "gitmanager.server-aarch64-pc-windows-msvc.exe",
+            "gitmanager.service-x86_64-pc-windows-msvc.exe",
+            "gitmanager.service-i686-pc-windows-msvc.exe",
+            "gitmanager.service-aarch64-pc-windows-msvc.exe",
         ):
             self.assertIn(sidecar, desktop["msi"]["detectRunningProcesses"])
         self.assertIn("GitManager Background Service", watcher_source)
