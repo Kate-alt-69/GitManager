@@ -2598,6 +2598,19 @@ def build_gitm_sidecar(
         log_err(f"Could not stage a GitManager runtime binary: {error}")
         return 1
 
+    if ui_backend == "gpui":
+        # GPUI's supervisor and server discovery search beside the running UI
+        # or under its resources directory. Keep development sidecars beside
+        # the Cargo-built executable; published app payloads use resources/.
+        try:
+            for source_path, _ in artifacts[:-1]:
+                destination = binary_dir / source_path.name
+                if source_path.resolve() != destination.resolve():
+                    shutil.copy2(source_path, destination)
+        except OSError as error:
+            log_err(f"Could not stage GPUI development sidecars beside the UI: {error}")
+            return 1
+
     setup_artifact_name = "GitManager-Setup.exe" if executable_suffix else "GitManager-Setup"
     setup_artifact = binary_dir / setup_artifact_name
     try:
