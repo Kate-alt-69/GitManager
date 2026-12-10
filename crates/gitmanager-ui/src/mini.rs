@@ -1,5 +1,5 @@
 use crate::main_view::MainView;
-use crate::service::{GitManagerService, WorkspaceHandle, WorkspaceStore};
+use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
 use gpui_kit::component::{
     ActiveTheme as _,
     button::Button,
@@ -41,32 +41,32 @@ impl MiniSurface {
 
     fn cancel_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
         self.run_action(&format!("Canceling task {task_id}…"), move || {
-            GitManagerService::cancel_task(task_id).map(|_| format!("Task {task_id} canceled"))
+            GitManagerServer::cancel_task(task_id).map(|_| format!("Task {task_id} canceled"))
         }, cx);
     }
 
     fn undo_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
         self.run_action("Checking the recorded repository state…", move || {
-            GitManagerService::undo(task_id)
+            GitManagerServer::undo(task_id)
         }, cx);
     }
 
     fn mark_read(&mut self, id: String, cx: &mut Context<Self>) {
         self.run_action("Marking notification as read…", move || {
-            GitManagerService::mark_notification_read(id).map(|_| "Notification marked as read".to_string())
+            GitManagerServer::mark_notification_read(id).map(|_| "Notification marked as read".to_string())
         }, cx);
     }
 
     fn dismiss_notification(&mut self, id: String, cx: &mut Context<Self>) {
         self.run_action("Dismissing notification…", move || {
-            GitManagerService::dismiss_notification(id).map(|_| "Notification dismissed".to_string())
+            GitManagerServer::dismiss_notification(id).map(|_| "Notification dismissed".to_string())
         }, cx);
     }
 
     fn set_queue_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         self.run_action(
             if paused { "Pausing queued work…" } else { "Resuming queued work…" },
-            move || GitManagerService::set_queue_paused(paused)
+            move || GitManagerServer::set_queue_paused(paused)
                 .map(|_| if paused { "Task queue paused".to_string() } else { "Task queue resumed".to_string() }),
             cx,
         );
@@ -101,7 +101,7 @@ impl Render for MiniSurface {
         );
 
         if store.loading {
-            content = content.child(div().text_sm().text_color(cx.theme().muted_foreground).child("Connecting to gitmanager.service…"));
+            content = content.child(div().text_sm().text_color(cx.theme().muted_foreground).child("Connecting to gitmanager.server…"));
         } else if let Some(error) = &store.error {
             content = content.child(
                 div()
@@ -110,16 +110,16 @@ impl Render for MiniSurface {
                     .p_3()
                     .border_1()
                     .border_color(cx.theme().border)
-                    .child(div().font_medium().child("Service unavailable"))
+                    .child(div().font_medium().child("Server unavailable"))
                     .child(div().text_sm().child(error.clone()))
                     .child(Button::new("retry-service").label("Retry connection").on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))),
             );
         } else if let Some(snapshot) = &store.snapshot {
-            let service_state = if snapshot.service.suspended {
+            let server_state = if snapshot.server.suspended {
                 "Paused"
-            } else if snapshot.service.indexing {
+            } else if snapshot.server.indexing {
                 "Indexing repositories"
-            } else if snapshot.service.remote_check_running || snapshot.service.remote_check_pending {
+            } else if snapshot.server.remote_check_running || snapshot.server.remote_check_pending {
                 "Checking latest remote commits"
             } else {
                 "Connected"
@@ -128,7 +128,7 @@ impl Render for MiniSurface {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(div().font_medium().child(format!("Service · {service_state}")))
+                    .child(div().font_medium().child(format!("Server · {server_state}")))
                     .child(div().flex_1())
                     .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{} running · {} queued", snapshot.tasks.total_running, snapshot.tasks.total_queued))),
             );
