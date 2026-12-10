@@ -260,7 +260,9 @@ fn classify_change(
     previous: Option<&MonitoredPullRequest>,
     current: &MonitoredPullRequest,
 ) -> Option<&'static str> {
-    let previous = previous?;
+    let Some(previous) = previous else {
+        return Some("opened");
+    };
     if previous.merged_at.is_none() && current.merged_at.is_some() {
         return Some("merged");
     }
@@ -437,6 +439,7 @@ mod tests {
             classify_change(Some(&open), &pull_request("open", "2026-01-04T00:00:00Z", None)),
             Some("updated")
         );
+        assert_eq!(classify_change(None, &open), Some("opened"));
         assert_eq!(classify_change(Some(&open), &open), None);
     }
 
