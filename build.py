@@ -936,8 +936,8 @@ def stage_windows_mpdev_package(
         shutil.copy2(main_exe, staging / "gitmanager.exe")
         resources = staging / "resources"
         resources.mkdir(parents=True, exist_ok=True)
-        # Tauri's shell plugin resolves externalBin sidecars from the app
-        # resource directory. crash_helper also searches this exact location.
+        # The UI supervisor and background server search the app resource
+        # directory for their sidecars.
         for name, source in sidecars.items():
             shutil.copy2(source, resources / name)
         (resources / "tools").mkdir(parents=True, exist_ok=True)
@@ -969,7 +969,7 @@ def stage_windows_mpdev_package(
         if empty:
             raise FileNotFoundError("Windows package staging is incomplete: " + ", ".join(empty))
     except OSError as error:
-        log_err(f"Could not stage the Windows application for Master Packager Dev: {error}")
+        log_err(f"Could not stage the Windows application payload: {error}")
         return 1
 
     log_ok(f"Staged complete Windows app payload: {staging}")
