@@ -1,7 +1,7 @@
 //! Cross-platform GitManager UI and core-service supervision.
 //!
 //! crash_helper supervises the desktop UI and independently starts/restarts
-//! gitmanager.service. The service is always launched outside the UI's
+//! gitmanager.server. The service is always launched outside the UI's
 //! kill-on-close process job and communicates over authenticated local IPC.
 
 use fs2::FileExt;
@@ -1040,7 +1040,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 
 	#[cfg(windows)]
 	let worker = thread::Builder::new()
-		.name("gitmanager-service-control".to_string())
+		.name("gitmanager-server-control".to_string())
 		.spawn(move || {
 			use interprocess::local_socket::traits::tokio::Listener as _;
 			let Ok(runtime) = windows_ipc_runtime() else {
@@ -1110,7 +1110,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 
 	#[cfg(unix)]
 	let worker = thread::Builder::new()
-		.name("gitmanager-service-control".to_string())
+		.name("gitmanager-server-control".to_string())
 		.spawn(move || {
 			while thread_running.load(Ordering::Relaxed) {
 				match listener.accept() {
@@ -1135,7 +1135,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 						let connection_counter = Arc::clone(&thread_active_connections);
 						let request_counter = Arc::clone(&thread_active_requests);
 						if let Err(error) = thread::Builder::new()
-							.name("gitmanager-service-request".to_string())
+							.name("gitmanager-server-request".to_string())
 							.spawn(move || {
 								handle_service_connection(
 									stream,
@@ -1207,7 +1207,7 @@ fn load_account_storage(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
         status: state.status("Account storage is not enabled in this process"),
-        error: Some("Account persistence is only available through gitmanager.service.".to_string()),
+        error: Some("Account persistence is only available through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1251,7 +1251,7 @@ fn save_account_storage(state: &ServiceState, _payload: serde_json::Value) -> Se
     ServiceResponse {
         ok: false,
         status: state.status("Account storage is not enabled in this process"),
-        error: Some("Account persistence is only available through gitmanager.service.".to_string()),
+        error: Some("Account persistence is only available through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1454,7 +1454,7 @@ fn preference_storage_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
         status: state.status("Application preference storage is not enabled in this process"),
-        error: Some("Application preference storage is available only through gitmanager.service.".to_string()),
+        error: Some("Application preference storage is available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1504,7 +1504,7 @@ fn notification_storage_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
         status: state.status("Notification storage is not enabled in this process"),
-        error: Some("Notification storage is available only through gitmanager.service.".to_string()),
+        error: Some("Notification storage is available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1615,8 +1615,8 @@ fn connect_git_account(state: &ServiceState, payload: serde_json::Value) -> Serv
 fn provider_sync_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
-        status: state.status("Provider synchronization is available only in gitmanager.service"),
-        error: Some("Account provider synchronization is available only through gitmanager.service.".to_string()),
+        status: state.status("Provider synchronization is available only in gitmanager.server"),
+        error: Some("Account provider synchronization is available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1729,8 +1729,8 @@ fn sync_archive_cloud_storage(state: &ServiceState, archive_root: String) -> Ser
 fn archive_service_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
-        status: state.status("Archive engine is available only in gitmanager.service"),
-        error: Some("Repository archive operations are available only through gitmanager.service.".to_string()),
+        status: state.status("Archive engine is available only in gitmanager.server"),
+        error: Some("Repository archive operations are available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1949,7 +1949,7 @@ fn service_workspace_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
         status: state.status("Repository workspace IPC is not enabled in this process"),
-        error: Some("Repository workspace operations are available only through gitmanager.service.".to_string()),
+        error: Some("Repository workspace operations are available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -2038,7 +2038,7 @@ fn service_data_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
         status: state.status("Repository data IPC is not enabled in this process"),
-        error: Some("Repository data is available only through gitmanager.service.".to_string()),
+        error: Some("Repository data is available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -3440,7 +3440,7 @@ fn launch_service_supervisor(helper: &Path, current_exe: &Path, ui_process_id: u
         .ok_or_else(|| "The GitManager service supervisor did not expose its startup channel.".to_string())?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     thread::Builder::new()
-        .name("gitmanager-service-supervisor-startup".to_string())
+        .name("gitmanager-server-supervisor-startup".to_string())
         .spawn(move || {
             let mut reader = std::io::BufReader::new(stdout);
             let mut line = String::new();
@@ -3618,10 +3618,10 @@ fn find_core_service_executable(application: &Path) -> Option<PathBuf> {
     }
 
     let names = [
-        format!("gitmanager.service{suffix}"),
-        format!("gitmanager.service-{triple}{suffix}"),
-        format!("gitmanager-service{suffix}"),
-        format!("gitmanager-service-{triple}{suffix}"),
+        format!("gitmanager.server{suffix}"),
+        format!("gitmanager.server-{triple}{suffix}"),
+        format!("gitmanager-server{suffix}"),
+        format!("gitmanager-server-{triple}{suffix}"),
     ];
     for directory in directories {
         for name in &names {
@@ -3639,8 +3639,8 @@ fn find_core_service_executable(application: &Path) -> Option<PathBuf> {
                         && path.file_name()
                             .and_then(|name| name.to_str())
                             .is_some_and(|name| {
-                                (name.starts_with("gitmanager.service-")
-                                    || name.starts_with("gitmanager-service-"))
+                                (name.starts_with("gitmanager.server-")
+                                    || name.starts_with("gitmanager-server-"))
                                     && name.ends_with(suffix)
                             })
                 })
@@ -4316,7 +4316,7 @@ impl CoreServiceSupervisor {
         }
         let Some(executable) = self.executable.as_ref() else {
             append_incident(
-                "crash_helper could not locate the packaged gitmanager.service executable",
+                "crash_helper could not locate the packaged gitmanager.server executable",
                 0,
                 None,
                 request_service_status(),
@@ -5350,7 +5350,7 @@ mod tests {
     #[test]
     fn installer_shutdown_waits_for_the_service_supervisor_lock_to_be_released() {
         let root = std::env::temp_dir()
-            .join(format!("gitmanager-service-supervisor-lock-{}", Uuid::new_v4()));
+            .join(format!("gitmanager-server-supervisor-lock-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).expect("create supervisor lock fixture directory");
         let path = root.join("service-supervisor.lock");
         let owner = OpenOptions::new()
@@ -5435,9 +5435,9 @@ mod tests {
         fs::create_dir_all(&root).expect("create sidecar fixture");
         let application = root.join(if cfg!(windows) { "gitmanager.exe" } else { "gitmanager" });
         let sidecar = root.join(if cfg!(windows) {
-            "gitmanager.service.exe"
+            "gitmanager.server.exe"
         } else {
-            "gitmanager.service"
+            "gitmanager.server"
         });
         fs::write(&sidecar, b"fixture").expect("write service sidecar fixture");
 
@@ -5465,7 +5465,7 @@ mod tests {
     #[test]
     fn new_service_status_reports_the_required_generation() {
         let path = std::env::temp_dir()
-            .join(format!("gitmanager-service-generation-{}.json", Uuid::new_v4()));
+            .join(format!("gitmanager-server-generation-{}.json", Uuid::new_v4()));
         let status = ServiceState::load(path.clone()).status("test");
         assert_eq!(status.service_generation, SERVICE_GENERATION);
         let _ = fs::remove_file(path);
