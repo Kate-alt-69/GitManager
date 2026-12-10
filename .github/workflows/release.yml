@@ -154,6 +154,7 @@ jobs:
         if: runner.os == 'Windows'
         env:
           GITMANAGER_SKIP_CLOUD_NODE_BUNDLE: "1"
+          GITHUB_TOKEN: ${{ github.token }}
         run: python build.py --build='${{ matrix.selector }}' --type=installer --install-tauri-cli
 
       - name: Sign Windows app payload and NSIS installer when configured
