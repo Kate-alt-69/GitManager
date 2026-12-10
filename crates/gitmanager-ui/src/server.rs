@@ -1,5 +1,5 @@
 use crash_helper::{EnqueueTaskRequest, ServiceStatus, TaskManagerSnapshot};
-use gpui_kit::{Context, Entity, Global};
+use gpui_kit::{AppContext as _, Context, Entity, Global};
 use std::sync::Arc;
 use gitmanager_core::{
     account_store::StoredAccount,
