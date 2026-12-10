@@ -58,7 +58,7 @@ def main() -> int:
         "gitm.exe",
         "gitmanager-setup.exe",
         "crash_helper.exe",
-        "gitmanager.service.exe",
+        "gitmanager.server.exe",
         "GitManager-Setup.exe",
     )
     missing = [name for name in names if not (app_dir / name).is_file()]
@@ -107,7 +107,7 @@ def main() -> int:
             resources / "gitm.exe",
             resources / "gitmanager-setup.exe",
             resources / "crash_helper.exe",
-            resources / "gitmanager.service.exe",
+            resources / "gitmanager.server.exe",
             resources / "python" / "python.exe",
             tools_dir / cleaner.name,
         )
