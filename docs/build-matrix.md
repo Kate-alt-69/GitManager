@@ -1,6 +1,6 @@
 # GitManager local build targets
 
-GitManager is a native Tauri desktop application. A full desktop installer must be compiled on a machine running the target operating system with its native SDK and WebView dependencies. The build script therefore compiles locally; it does not dispatch build requests to GitHub Actions or download remote build artifacts.
+GitManager's default desktop application is native GPUI + GPUI Kit. The build script compiles locally; it does not dispatch build requests to GitHub Actions or download remote build artifacts. Tauri remains an explicit legacy backend for installer and Store packaging until equivalent GPUI packaging is implemented.
 
 ## Supported targets
 
@@ -9,9 +9,9 @@ GitManager is a native Tauri desktop application. A full desktop installer must 
 | Windows | x64 | `x86_64-pc-windows-msvc` | Windows x64, MSVC x64 tools |
 | Windows | x86 | `i686-pc-windows-msvc` | Windows x64 with x86 MSVC tools |
 | Windows | ARM64 | `aarch64-pc-windows-msvc` | Windows ARM64 or an installed MSVC ARM64 cross-toolchain |
-| Linux | x64 | `x86_64-unknown-linux-gnu` | Native x64 Linux, GTK/WebKitGTK development libraries |
-| Linux | ARM64 | `aarch64-unknown-linux-gnu` | Native ARM64 Linux and GTK/WebKitGTK development libraries |
-| Linux | ARMv7 | `armv7-unknown-linux-gnueabihf` | Native ARMv7 Linux and matching WebKitGTK development libraries |
+| Linux | x64 | `x86_64-unknown-linux-gnu` | Native x64 Linux and the GPUI platform dependencies |
+| Linux | ARM64 | `aarch64-unknown-linux-gnu` | Native ARM64 Linux and the GPUI platform dependencies |
+| Linux | ARMv7 | `armv7-unknown-linux-gnueabihf` | Native ARMv7 Linux and matching GPUI platform dependencies |
 | macOS | Intel x64 | `x86_64-apple-darwin` | macOS with Xcode command-line tools and SDK |
 | macOS | Apple Silicon ARM64 | `aarch64-apple-darwin` | macOS with Xcode command-line tools and SDK |
 
@@ -47,30 +47,33 @@ py build.py --build=all
 py build.py --build=windows
 
 # One exact Windows target
-py build.py --build='windows(10,x64)' --type=installer
+py build.py --build='windows(10,x64)' --type=app
 py build.py --build='windows(11,x86)' --type=app
-py build.py --build='windows(11,arm64)' --type=installer
+py build.py --build='windows(11,arm64)' --type=app
 
-# Linux and macOS targets (run these on the matching OS)
-py build.py --build='linux(x64)' --type=installer
-py build.py --build='linux(arm64)' --type=installer
-py build.py --build='linux(armv7)' --type=installer
-py build.py --build='macos(x64)' --type=installer
-py build.py --build='macos(arm64)' --type=installer
+# Linux and macOS app payloads (run these on the matching OS)
+py build.py --build='linux(x64)' --type=app
+py build.py --build='linux(arm64)' --type=app
+py build.py --build='linux(armv7)' --type=app
+py build.py --build='macos(x64)' --type=app
+py build.py --build='macos(arm64)' --type=app
+
+# Legacy Tauri installer example
+py build.py --ui=tauri --build='windows(10,x64)' --type=installer
 ```
 
-`--type=installer` is the default. Use `--type=app` to compile and publish only the application and its sidecars without creating installers. Release builds are the default; add `--debug` for debug binaries.
+`--ui=gpui` and `--type=app` are the defaults. GPUI builds only the native UI crate and the required runtime packages (UI, CLI, setup helper, crash helper and background server); it does not compile the Tauri desktop crate or stage sidecars under `src-tauri/binaries`. Use `--ui=tauri --type=installer` to opt into the legacy WebView installer path. Release builds are the default; add `--debug` for debug binaries.
 
 An explicit target for another operating system returns an actionable error. It does not call `gh`, trigger a workflow, or download a build artifact.
 
 ## Windows installer formats
 
-Windows installer builds use Master Packager Dev as the required packager:
+Windows installer builds are still legacy Tauri builds:
 
-- MPDEV builds both MSI and MSIX.
+- Select them explicitly with `--ui=tauri --type=installer`.
+- MPDEV builds MSI/MSIX in the current legacy pipeline.
 - Tauri builds NSIS `GitManager-Setup.exe` as the fallback.
-- Tauri's WiX MSI target is disabled.
-- The old `--master-packager` switch is accepted for compatibility, but MPDEV runs automatically for Windows installer builds.
+- The default GPUI build currently publishes an app payload only; native GPUI installer integration remains outstanding.
 
 See [Windows packaging](windows-packaging.md).
 
@@ -86,7 +89,7 @@ py build.py --store=flatpak
 py build.py --store=msix
 ```
 
-Flatpak requires `flatpak`, `flatpak-builder` and `dpkg-deb`; its packaging script installs the GNOME 51 runtime and SDK for the current user. The Microsoft Store path requires Windows and MPDEV. `--store=all` is intentionally rejected because Flatpak and Microsoft Store MSIX require different native operating systems; run the two commands on their respective machines. Homebrew/Linuxbrew remains deferred.
+Flatpak requires `flatpak`, `flatpak-builder` and `dpkg-deb`; its packaging script installs the GNOME 51 runtime and SDK for the current user. The current legacy Microsoft Store path requires Windows and MPDEV; it is not wired to the default GPUI app. `--store=all` is intentionally rejected because Flatpak and Microsoft Store MSIX require different native operating systems; run the two commands on their respective machines. Homebrew/Linuxbrew remains deferred.
 
 ## Output layout
 
@@ -97,8 +100,8 @@ build/
   .rcache/                 # Cargo cache and intermediate files
   dist/
     windows-x64/
-      app/                 # GitManager and sidecars
-      installer/           # MPDEV MSI/MSIX and NSIS fallback
+      app/                 # GPUI GitManager executable and runtime sidecars
+      installer/           # Present only for explicitly selected legacy Tauri builds
       build-manifest.json
     windows-x86/
       app/
