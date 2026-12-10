@@ -32,7 +32,7 @@ The IPC protocol version is independent of the GPUI view layout. Main and Mini a
 
 ## Pull-request monitoring
 
-The service performs a bounded GitHub pull-request metadata check every five minutes, independently of local Git remote-ref checks.
+The server performs a bounded GitHub pull-request metadata check every five minutes, independently of local Git remote-ref checks.
 
 - Uses the authenticated `gh` CLI session; GitManager does not copy or persist its access token.
 - Checks repositories already present in the matching connected GitHub account cache.
