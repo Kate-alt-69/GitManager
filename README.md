@@ -57,12 +57,12 @@ Windows installer builds automatically use MPDEV for both MSI and MSIX; Tauri's 
 
 ---
 
-## 2. GitManager Core Service & Notifications
+## 2. GitManager Core Server & Notifications
 
-Implemented in `crates/git-manager-service/src/background_service.rs`, `crates/git-manager-service/src/archive_watcher.rs`, `crates/gitmanager-core/src/scanner.rs`, `crates/gitmanager-core/src/git_info.rs`, `crates/gitmanager-core/src/notification_center.rs` and `crates/gitmanager-core/src/storage.rs`. The required `gitmanager.service` process owns repository discovery, the persisted local repository index, scheduled remote checks, archive watchers and notification history. The desktop UI starts it on demand and waits for an authenticated readiness handshake before enabling the workspace. The scan engine is compiled only into the service through the `scan-engine` Cargo feature; the Tauri executable reads the shared persisted-index API and does not link the directory-walking module.
+Implemented in `crates/git-manager-server/src/background_service.rs`, `crates/git-manager-server/src/archive_watcher.rs`, `crates/gitmanager-core/src/scanner.rs`, `crates/gitmanager-core/src/git_info.rs`, `crates/gitmanager-core/src/notification_center.rs` and `crates/gitmanager-core/src/storage.rs`. The required `gitmanager.server` process owns repository discovery, the persisted local repository index, scheduled remote checks, archive watchers and notification history. The desktop UI starts it on demand and waits for an authenticated readiness handshake before enabling the workspace. The scan engine is compiled only into the service through the `scan-engine` Cargo feature; the Tauri executable reads the shared persisted-index API and does not link the directory-walking module.
 
 - **Service lifecycle**:
-  - **Windows 10 & 11**: Runs as the signed-in user. Optional sign-in startup registers a current-user Task Scheduler task named `GitManager Core Service`; this is deliberately **not** a Windows Service Control Manager service and does not appear in Services.msc. The process is `gitmanager.service.exe`.
+  - **Windows 10 & 11**: Runs as the signed-in user. Optional sign-in startup registers a current-user Task Scheduler task named `GitManager Core Server`; this is deliberately **not** a Windows Service Control Manager service and does not appear in Services.msc. The process is `gitmanager.server.exe`.
   - **Linux**: Runs as the signed-in user. Optional sign-in startup registers `~/.config/systemd/user/gitmanager-core.service`.
   - **macOS**: Runs as the signed-in user. Optional sign-in startup registers `~/Library/LaunchAgents/com.gitmanager.core.plist`.
   - The service is independent from the Tauri UI and crash-helper process tree. Closing the desktop does not automatically stop it.
@@ -335,5 +335,5 @@ GitManager now uses a React App Router interface styled around GitHub's dark wor
 
 The Engine's own `app/` routes are development and integration fixtures. They remain untouched in `.cache/nextjs-engine/source/app/`. GitManager overlays its tracked `frontend/app/` pages only into the separate `.cache/nextjs-engine/workspace/app/` build copy. The workspace keeps the rest of the Engine repository root—including `src/`, `scripts/`, `tests/`, `examples/`, `docs/`, root configuration and the original package manifest—so Engine tooling and development tests are not lost.
 
-The React UI calls the existing Tauri commands directly; the Rust backend, background service, Git scanner, archive engine, provider integrations and cleaner remain native. The previous `ui/` files are retained as legacy references during the migration but are not the frontend bundled by Tauri.
+The React UI calls the existing Tauri commands directly; the Rust backend, background server, Git scanner, archive engine, provider integrations and cleaner remain native. The previous `ui/` files are retained as legacy references during the migration but are not the frontend bundled by Tauri.
 
