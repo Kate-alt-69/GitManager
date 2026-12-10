@@ -11,7 +11,7 @@ The server supervisor is started before the UI supervisor. It launches `gitmanag
 
 Optional sign-in registration (Task Scheduler on Windows, a systemd user unit on Linux, or a LaunchAgent on macOS) can start the server before the desktop opens. It shares the server's per-user single-instance lock; the server supervisor detects an already-running instance instead of starting a duplicate.
 
-**Expected Windows Task Manager entries:** two `crash_helper.exe` processes (UI supervisor and server supervisor) and one `gitmanager.server.exe`. A normal supervised desktop launch can also show two `gitmanager.exe` processes: the original launcher waiting for the UI supervisor, and the supervised Tauri UI child. The two helpers are intentional; they perform different jobs. Cloud Node keeps using its existing RBE Error Reporter; this feature does not duplicate it.
+**Expected Windows Task Manager entries:** two `crash_helper.exe` processes (UI supervisor and server supervisor) and one `gitmanager.server.exe`. A normal supervised desktop launch can also show two `gitmanager.exe` processes: the original launcher waiting for the UI supervisor, and the supervised Tauri UI child. The two helpers are intentional; they perform different jobs. The new launcher mode is `--supervise-server`; `--supervise-service` remains accepted for older launchers. Cloud Node keeps using its existing RBE Error Reporter; this feature does not duplicate it.
 
 ## UI health and recovery
 
