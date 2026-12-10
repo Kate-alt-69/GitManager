@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 const MAX_REPOSITORIES_PER_CYCLE: usize = 20;
-const GH_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+const GH_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PULL_REQUESTS_PER_REPOSITORY: usize = 50;
 const MAX_EVENTS: usize = 250;
 const MAX_RESPONSE_BYTES: usize = 6 * 1024 * 1024;
@@ -281,9 +281,11 @@ fn valid_repository_name(value: &str) -> bool {
         && !owner.is_empty()
         && !repository.is_empty()
         && [owner, repository].iter().all(|part| {
-            part.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
-            })
+            *part != "."
+                && *part != ".."
+                && part.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                })
         })
 }
 
@@ -493,10 +495,41 @@ mod tests {
     }
 
     #[test]
+    fn parses_pull_request_metadata_without_credentials() {
+        let value = serde_json::json!({
+            "number": 42,
+            "title": "Add monitoring",
+            "state": "open",
+            "draft": true,
+            "user": {"login": "octocat"},
+            "head": {"ref": "feature/monitor"},
+            "base": {"ref": "main"},
+            "html_url": "https://github.com/octo/repo/pull/42",
+            "created_at": "2026-12-01T10:00:00Z",
+            "updated_at": "2026-12-02T10:00:00Z",
+            "merged_at": null,
+            "mergeable": true,
+            "comments": 3,
+            "review_comments": 2,
+            "requested_reviewers": [{"login": "reviewer"}]
+        });
+        let parsed = parse_pull_request(&value).expect("parse pull request");
+        assert_eq!(parsed.number, 42);
+        assert_eq!(parsed.head_branch, "feature/monitor");
+        assert_eq!(parsed.base_branch, "main");
+        assert!(parsed.draft);
+        assert_eq!(parsed.requested_reviewers, 1);
+        assert_eq!(parsed.comments, 3);
+        assert_eq!(parsed.review_comments, 2);
+    }
+
+    #[test]
     fn repository_names_reject_paths_and_argument_injection() {
         assert!(valid_repository_name("octocat/hello-world"));
         assert!(valid_repository_name("team.name/repo_name"));
         assert!(!valid_repository_name("../repo"));
+        assert!(!valid_repository_name("./repo"));
+        assert!(!valid_repository_name("owner/.."));
         assert!(!valid_repository_name("owner/repo/extra"));
         assert!(!valid_repository_name("owner;gh auth logout/repo"));
     }
