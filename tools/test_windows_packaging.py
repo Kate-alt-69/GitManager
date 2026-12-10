@@ -78,10 +78,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
             self.assertEqual(result.name, "GitManager-Setup.exe")
             self.assertTrue(result.is_file())
             self.assertFalse(source.exists())
-            self.assertEqual(
-                [path.name for path in output.glob("*-setup.exe")],
-                ["GitManager-Setup.exe"],
-            )
+            setup_outputs = [path.name for path in output.iterdir() if path.name.casefold().endswith("-setup.exe")]
+            self.assertEqual(setup_outputs, ["GitManager-Setup.exe"])
 
     def test_windows_setup_installer_rejects_a_stale_stable_name_without_fresh_tauri_output(self):
         with tempfile.TemporaryDirectory(prefix="gitmanager-nsis-stale-") as temporary:
