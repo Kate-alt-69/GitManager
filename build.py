@@ -2734,7 +2734,6 @@ def publish_build_outputs(
             log_ok(f"Published installer bundles: {installer_dir}")
 
         suffix = ".exe" if target.platform == "windows" else ""
-        setup_alias = "GitManager-Setup" + suffix
         sidecar_dir = project_root / "src-tauri" / "binaries"
         sidecar_sources = {
             f"gitm{suffix}": sidecar_dir / f"gitm-{target.triple}{suffix}",
@@ -2750,7 +2749,6 @@ def publish_build_outputs(
             f"crash_helper{suffix}",
             f"gitmanager.server{suffix}",
             f"gitmanager.service{suffix}",
-            *((setup_alias,) if bundle and target.platform == "windows" else ()),
         )
         app_dir = output_root / "app"
         app_dir.mkdir(parents=True, exist_ok=True)
