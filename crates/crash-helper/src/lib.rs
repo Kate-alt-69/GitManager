@@ -3427,7 +3427,7 @@ fn launch_service_supervisor(helper: &Path, current_exe: &Path, ui_process_id: u
     write_ui_connection_identity(current_exe, ui_process_id)?;
     let mut command = Command::new(helper);
     command
-        .arg("--supervise-service")
+        .arg("--supervise-server")
         .arg(current_exe)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -5090,7 +5090,7 @@ fn supervised_service_process_is_running(
 fn run_service_supervisor(arguments: Vec<std::ffi::OsString>) -> i32 {
     suppress_windows_application_error_dialogs();
     let Some(application) = arguments.first().map(PathBuf::from) else {
-        eprintln!("crash_helper: --supervise-service requires the GitManager executable path.");
+        eprintln!("crash_helper: --supervise-server requires the GitManager executable path.");
         return 2;
     };
 
@@ -5276,7 +5276,7 @@ pub fn run_helper_from_args() -> i32 {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     if arguments.first().is_some_and(|argument| argument.to_string_lossy() == "--supervise") {
         run_supervisor(arguments.into_iter().skip(1).collect())
-    } else if arguments.first().is_some_and(|argument| argument.to_string_lossy() == "--supervise-service") {
+    } else if arguments.first().is_some_and(|argument| matches!(argument.to_string_lossy().as_ref(), "--supervise-server" | "--supervise-service")) {
         run_service_supervisor(arguments.into_iter().skip(1).collect())
     } else if arguments.first().is_some_and(|argument| argument.to_string_lossy() == "--stop-service") {
         run_stop_service_command()
