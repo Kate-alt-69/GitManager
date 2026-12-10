@@ -1,7 +1,7 @@
 use crate::mini::MiniSurface;
 use crash_helper::EnqueueTaskRequest;
 use gitmanager_core::models::{PullPreview, RepositoryCommitPreview, WorktreeChange};
-use crate::service::{GitManagerService, WorkspaceHandle, WorkspaceStore};
+use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
 use gpui_kit::component::{
     ActiveTheme as _,
     button::Button,
@@ -37,7 +37,7 @@ impl Page {
             Self::Repositories => "Local repositories indexed by the background service.",
             Self::Activity => "Git operations, notifications, and reversible history.",
             Self::Accounts => "Saved provider identities and cached repository access.",
-            Self::Settings => "Application behavior and background-service preferences.",
+            Self::Settings => "Application behavior and background-server preferences.",
             Self::About => "Build, framework, license, and project information.",
         }
     }
@@ -143,19 +143,19 @@ impl MainView {
 
     fn request_scan(&mut self, cx: &mut Context<Self>) {
         self.run_action("Refreshing repository index…", || {
-            GitManagerService::request_scan().map(|_| "Repository scan requested".to_string())
+            GitManagerServer::request_scan().map(|_| "Repository scan requested".to_string())
         }, cx);
     }
 
     fn request_remote_check(&mut self, cx: &mut Context<Self>) {
         self.run_action("Checking remote repositories…", || {
-            GitManagerService::request_remote_check().map(|_| "Remote check requested".to_string())
+            GitManagerServer::request_remote_check().map(|_| "Remote check requested".to_string())
         }, cx);
     }
 
     fn cancel_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
         self.run_action(&format!("Canceling task {task_id}…"), move || {
-            GitManagerService::cancel_task(task_id).map(|_| format!("Task {task_id} canceled"))
+            GitManagerServer::cancel_task(task_id).map(|_| format!("Task {task_id} canceled"))
         }, cx);
     }
 
@@ -174,7 +174,7 @@ impl MainView {
         }.to_string();
         let progress = format!("Queueing {title.to_lowercase()} for {repo_name}…");
         self.run_action(&progress, move || {
-            let id = GitManagerService::enqueue_task(EnqueueTaskRequest {
+            let id = GitManagerServer::enqueue_task(EnqueueTaskRequest {
                 repo_name,
                 disk_path,
                 kind,
@@ -207,7 +207,7 @@ impl MainView {
 
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
-                GitManagerService::repository_changes(repo_path)
+                GitManagerServer::repository_changes(repo_path)
             }).await;
             let _ = this.update(cx, |this, cx| {
                 this.repo_changes_loading = false;
@@ -276,14 +276,14 @@ impl MainView {
     fn stage_repository_file(&mut self, repo_path: String, relative_path: String, cx: &mut Context<Self>) {
         let action_path = repo_path.clone();
         self.run_repository_change(repo_path, "Staging selected file…", move || {
-            GitManagerService::stage_repository_paths(action_path, vec![relative_path])
+            GitManagerServer::stage_repository_paths(action_path, vec![relative_path])
         }, cx);
     }
 
     fn unstage_repository_file(&mut self, repo_path: String, relative_path: String, cx: &mut Context<Self>) {
         let action_path = repo_path.clone();
         self.run_repository_change(repo_path, "Unstaging selected file…", move || {
-            GitManagerService::unstage_repository_paths(action_path, vec![relative_path])
+            GitManagerServer::unstage_repository_paths(action_path, vec![relative_path])
         }, cx);
     }
 
@@ -301,7 +301,7 @@ impl MainView {
             let request_path = repo_path.clone();
             let request_file = relative_path.clone();
             let result = cx.background_spawn(async move {
-                GitManagerService::read_repository_diff(request_path, request_file, staged)
+                GitManagerServer::read_repository_diff(request_path, request_file, staged)
             }).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
@@ -322,7 +322,7 @@ impl MainView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
-                GitManagerService::preview_repository_commit(repo_path)
+                GitManagerServer::preview_repository_commit(repo_path)
             }).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
@@ -361,7 +361,7 @@ impl MainView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
-                GitManagerService::create_repository_commit(repo_path, message, expected_index_tree)
+                GitManagerServer::create_repository_commit(repo_path, message, expected_index_tree)
             }).await;
             let _ = this.update(cx, |this, cx| {
                 this.repo_changes_loading = false;
@@ -410,8 +410,8 @@ impl MainView {
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
                 let changes_path = repo_path.clone();
-                let pull = GitManagerService::prepare_repository_pull(repo_path, preview, mode);
-                let changes = GitManagerService::repository_changes(changes_path);
+                let pull = GitManagerServer::prepare_repository_pull(repo_path, preview, mode);
+                let changes = GitManagerServer::repository_changes(changes_path);
                 (pull, changes)
             }).await;
             let _ = this.update(cx, |this, cx| {
@@ -451,7 +451,7 @@ impl MainView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
-                GitManagerService::preview_repository_pull(repo_path)
+                GitManagerServer::preview_repository_pull(repo_path)
             }).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
@@ -472,32 +472,32 @@ impl MainView {
 
     fn undo_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
         self.run_action("Checking the recorded repository state before Undo…", move || {
-            GitManagerService::undo(task_id)
+            GitManagerServer::undo(task_id)
         }, cx);
     }
 
     fn redo_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
         self.run_action("Checking the recorded repository state before Redo…", move || {
-            GitManagerService::redo(task_id)
+            GitManagerServer::redo(task_id)
         }, cx);
     }
 
     fn mark_notification_read(&mut self, id: String, cx: &mut Context<Self>) {
         self.run_action("Marking notification as read…", move || {
-            GitManagerService::mark_notification_read(id).map(|_| "Notification marked as read".to_string())
+            GitManagerServer::mark_notification_read(id).map(|_| "Notification marked as read".to_string())
         }, cx);
     }
 
     fn dismiss_notification(&mut self, id: String, cx: &mut Context<Self>) {
         self.run_action("Dismissing notification…", move || {
-            GitManagerService::dismiss_notification(id).map(|_| "Notification dismissed".to_string())
+            GitManagerServer::dismiss_notification(id).map(|_| "Notification dismissed".to_string())
         }, cx);
     }
 
     fn set_queue_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         self.run_action(
             if paused { "Pausing queued work…" } else { "Resuming queued work…" },
-            move || GitManagerService::set_queue_paused(paused)
+            move || GitManagerServer::set_queue_paused(paused)
                 .map(|_| if paused { "Task queue paused".to_string() } else { "Task queue resumed".to_string() }),
             cx,
         );
@@ -517,7 +517,7 @@ impl MainView {
         };
         update(&mut preferences);
         self.run_action("Saving preferences…", move || {
-            GitManagerService::save_preferences(preferences)
+            GitManagerServer::save_preferences(preferences)
                 .map(|_| "Preferences saved".to_string())
         }, cx);
     }
@@ -555,7 +555,7 @@ impl MainView {
                 .p_3()
                 .border_1()
                 .border_color(cx.theme().border)
-                .child("Connecting to gitmanager.service…");
+                .child("Connecting to gitmanager.server…");
         }
         if let Some(error) = &store.error {
             return div()
@@ -568,11 +568,11 @@ impl MainView {
                 .child(div().text_sm().child(error.clone()));
         }
         if let Some(snapshot) = &store.snapshot {
-            let state = if snapshot.service.suspended {
+            let state = if snapshot.server.suspended {
                 "Paused"
-            } else if snapshot.service.indexing {
+            } else if snapshot.server.indexing {
                 "Indexing repositories"
-            } else if snapshot.service.remote_check_running || snapshot.service.remote_check_pending {
+            } else if snapshot.server.remote_check_running || snapshot.server.remote_check_pending {
                 "Checking remotes"
             } else {
                 "Connected"
@@ -583,8 +583,8 @@ impl MainView {
                 .p_3()
                 .border_1()
                 .border_color(cx.theme().border)
-                .child(div().font_medium().child(format!("Service · {state}")))
-                .child(div().text_sm().child(snapshot.service.message.clone()));
+                .child(div().font_medium().child(format!("Server · {state}")))
+                .child(div().text_sm().child(snapshot.server.message.clone()));
         }
         div().p_3().child("Waiting for service state")
     }
@@ -1119,7 +1119,7 @@ impl MainView {
                     .child(div().font_medium().child("Scan roots"))
                     .child(div().text_sm().child(if preferences.scan_roots.is_empty() { "No scan roots configured".to_string() } else { preferences.scan_roots.join("\n") })),
             )
-            .child(div().text_sm().child("Preference changes are written by gitmanager.service."))
+            .child(div().text_sm().child("Preference changes are written by gitmanager.server."))
     }
 
     fn render_about(&self, cx: &mut Context<Self>) -> Div {
