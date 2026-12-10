@@ -1,6 +1,7 @@
 use crate::main_view::MainView;
 use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
 use gpui_kit::component::{
+    h_flex, v_flex, StyledExt as _,
     ActiveTheme as _,
     button::Button,
     Root,
