@@ -10,7 +10,7 @@ Run each command on its native operating system:
 # On Linux: build a Flatpak bundle from the local Linux DEB
 py build.py --store=flatpak
 
-# On Windows: build the Partner Center-aware Store MSIX with MPDEV
+# On Windows: build the unsigned Partner Center-ready Store MSIX with MakeAppx
 py build.py --store=msix
 ```
 
@@ -45,31 +45,37 @@ A locally generated bundle is for testing. A Flathub submission still needs Flat
 
 ## Microsoft Store MSIX
 
-Normal Windows desktop installer builds already use MPDEV to create both MSI and MSIX. The separate `--store=msix` stream uses `installer/store/msix/package.json` to produce an MSIX with the publisher identity reserved in Partner Center.
+The Windows Store package is built separately from the normal NSIS installer. GitManager uses the Windows SDK's `MakeAppx.exe` directly.
 
-Set these environment variables in the same PowerShell session before building:
+Set these environment variables in the same PowerShell session using the exact values shown for the app in Partner Center:
 
 ```powershell
 $env:MSIX_PUBLISHER = "CN=Your exact Partner Center publisher"
 $env:MSIX_IDENTITY_NAME = "YourPartnerCenterIdentityName"
+$env:MSIX_PUBLISHER_DISPLAY_NAME = "Your Partner Center publisher display name"
+$env:MSIX_DISPLAY_NAME = "Your reserved Store app name"
 py build.py --store=msix
 ```
 
-Both values must match Partner Center exactly. When both are set, the generated Store package omits MPDEV's development certificate so Microsoft can sign it after certification. Without both values, the script warns and leaves a development/test-signed package for local validation only.
+The command compiles the selected Windows app payloads, stages the main executable and private resources, writes all four Partner Center identity/display values into `AppxManifest.xml`, generates the required logo assets, and calls `MakeAppx.exe`.
 
-- Local architectures: Windows architectures the current host can compile and package; the `arm64` selector is translated to MPDEV's documented `Arm64` platform value
-- Output: `build/dist/store/msix/`
+- Store package identity: exact `MSIX_IDENTITY_NAME` from Partner Center
+- Publisher: exact `MSIX_PUBLISHER` distinguished name from Partner Center
+- Publisher display name: exact `MSIX_PUBLISHER_DISPLAY_NAME` from Partner Center
+- Reserved app display name: exact `MSIX_DISPLAY_NAME` from Partner Center
+- Local architectures: Windows architectures the current host can compile and package
+- Output: `build/dist/store/msix/GitManager_<version>_<architecture>.msix`
 
-The Store identity is all-or-nothing: set both `MSIX_PUBLISHER` and `MSIX_IDENTITY_NAME` from Partner Center, or leave both unset for a development/test-signed local package. A half-configured identity is rejected before MPDEV runs.
+The generated MSIX is intentionally unsigned. **Microsoft signs MSIX packages after they pass Store certification**, so a Partner Center developer account does not give you a reusable PFX signing certificate and no local signing certificate is required for this upload path. Upload the generated `.msix` in Partner Center; submission and certification still happen there.
 
-A generated Store MSIX is not automatically published. Submission and certification still happen through Partner Center.
+This MSIX is for Store submission, not direct sideloading. For local installation and testing, use the NSIS installer. An MSIX distributed outside the Store must be signed with a certificate trusted by the target devices.
 
-A Partner Center developer account does **not** issue a reusable code-signing PFX certificate. For the Microsoft Store MSIX route, submit the package using the exact Store identity; Microsoft signs it after certification. The development/test certificate is only for local installation tests. If GitManager distributes MSI/EXE installers outside the Store, those installers need a publisher-owned Authenticode code-signing certificate. If submitting an MSI/EXE installer through the Store's Win32 installer path, Microsoft does not re-sign that installer either.
-
+The package declares the full-trust desktop capability needed by GitManager's native Rust application and its sidecars. It includes the per-user server executable but does not declare a machine-wide Windows service. GitManager's sign-in worker remains an opt-in per-user Task Scheduler task.
 
 Official Microsoft guidance:
 - https://learn.microsoft.com/en-us/windows/apps/publish/get-started
 - https://learn.microsoft.com/en-us/windows/msix/package/signing-package-overview
+- https://learn.microsoft.com/en-us/windows/uwp/packaging/create-app-package-with-makeappx-tool
 
 ## Future package managers
 

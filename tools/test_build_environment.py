@@ -5,20 +5,15 @@ import setup_build_environment as SETUP
 
 
 class BuildEnvironmentSetupPlanTests(unittest.TestCase):
-    def test_windows_setup_includes_only_native_packagers_not_an_unconditional_rust_install(self):
+    def test_windows_setup_includes_node_and_nsis_without_mpdev(self):
         packages = {package_id for _, package_id in SETUP.WINDOWS_WINGET_PACKAGES}
         self.assertIn("OpenJS.NodeJS.22", packages)
-        self.assertIn("MasterPackager.MasterPackagerDev", packages)
         self.assertIn("NSIS.NSIS", packages)
+        self.assertNotIn("MasterPackager.MasterPackagerDev", packages)
         self.assertNotIn("Rustlang.Rustup", packages)
         self.assertNotIn("Microsoft.EdgeWebView2Runtime", packages)
 
-    def test_manually_installed_packagers_are_detected_without_winget(self):
-        with patch.object(SETUP, "_winget_is_installed", return_value=False), patch.object(
-            SETUP.shutil, "which",
-            side_effect=lambda name: "C:/Tools/mpdev.exe" if name in ("mpdev", "mpdev.exe") else None,
-        ):
-            self.assertTrue(SETUP._windows_package_available("MasterPackager.MasterPackagerDev"))
+    def test_manually_installed_nsis_is_detected_without_winget(self):
         with patch.object(SETUP, "_winget_is_installed", return_value=False), patch.object(
             SETUP.shutil, "which",
             side_effect=lambda name: "C:/Tools/makensis.exe" if name in ("makensis", "makensis.exe") else None,

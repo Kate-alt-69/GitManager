@@ -36,10 +36,12 @@ class FakeResponse:
         return self._url
 
     def read(self, _size):
+        if self._chunks:
+            return self._chunks.pop(0)
         if self._error is not None:
             error, self._error = self._error, None
             raise error
-        return self._chunks.pop(0) if self._chunks else b""
+        return b""
 
 
 class RequestRetryTests(unittest.TestCase):
@@ -106,7 +108,7 @@ class RequestRetryTests(unittest.TestCase):
         self.assertEqual(open_url.call_count, 2)
         resume_request = open_url.call_args_list[1].args[0]
         headers = {key.lower(): value for key, value in resume_request.header_items()}
-        self.assertEqual(headers.get("range"), "bytes=10-")
+        self.assertEqual(headers.get("range"), "bytes=11-")
 
     def test_retries_temporary_github_server_errors(self):
         unavailable = urllib.error.HTTPError(self.URL, 503, "Service unavailable", {}, None)

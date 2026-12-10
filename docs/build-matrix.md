@@ -65,12 +65,12 @@ An explicit target for another operating system returns an actionable error. It 
 
 ## Windows installer formats
 
-Windows installer builds use Master Packager Dev as the required packager:
+Windows desktop installer builds use Tauri's custom NSIS bundle:
 
-- MPDEV builds both MSI and MSIX.
-- Tauri builds NSIS `GitManager-Setup.exe` as the fallback.
-- Tauri's WiX MSI target is disabled.
-- The old `--master-packager` switch is accepted for compatibility, but MPDEV runs automatically for Windows installer builds.
+- NSIS creates `GitManager-Setup.exe`.
+- The installer is per-user and uses the Kastrick install directory.
+- No MSI or development-signed MSIX is generated during a normal desktop build.
+- Windows Store MSIX is a separate build using the Windows SDK's MakeAppx tool and the Partner Center identity.
 
 See [Windows packaging](windows-packaging.md).
 
@@ -86,7 +86,7 @@ py build.py --store=flatpak
 py build.py --store=msix
 ```
 
-Flatpak requires `flatpak`, `flatpak-builder` and `dpkg-deb`; its packaging script installs the GNOME 51 runtime and SDK for the current user. The Microsoft Store path requires Windows and MPDEV. `--store=all` is intentionally rejected because Flatpak and Microsoft Store MSIX require different native operating systems; run the two commands on their respective machines. Homebrew/Linuxbrew remains deferred.
+Flatpak requires `flatpak`, `flatpak-builder` and `dpkg-deb`; its packaging script installs the GNOME 51 runtime and SDK for the current user. The Microsoft Store path requires Windows, the Windows SDK's MakeAppx.exe, and the exact Partner Center identity values. `--store=all` is intentionally rejected because Flatpak and Microsoft Store MSIX require different native operating systems; run the two commands on their respective machines. Homebrew/Linuxbrew remains deferred.
 
 ## Output layout
 
@@ -98,7 +98,7 @@ build/
   dist/
     windows-x64/
       app/                 # GitManager and sidecars
-      installer/           # MPDEV MSI/MSIX and NSIS fallback
+      installer/           # Tauri NSIS setup executable
       build-manifest.json
     windows-x86/
       app/

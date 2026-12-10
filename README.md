@@ -53,7 +53,7 @@ py build.py --store=msix     # Windows
 
 The `all` selection means all architectures supported by the current host OS. A Windows machine will not attempt to compile a macOS app or Linux package. The build script does not dispatch builds to GitHub Actions. See [docs/build-matrix.md](docs/build-matrix.md) for supported architectures and local toolchain requirements.
 
-Windows installer builds automatically use MPDEV for both MSI and MSIX; Tauri's NSIS setup remains the fallback. See [docs/windows-packaging.md](docs/windows-packaging.md). Flatpak and Microsoft Store packaging are separate local streams; Linux Homebrew remains deferred. See [docs/store-packaging.md](docs/store-packaging.md).
+Windows desktop installer builds use Tauri + NSIS. The separate Microsoft Store MSIX uses the Windows SDK's MakeAppx tool and Partner Center identity. See [docs/windows-packaging.md](docs/windows-packaging.md). Flatpak and Microsoft Store packaging are separate local streams; Linux Homebrew remains deferred. See [docs/store-packaging.md](docs/store-packaging.md).
 
 ---
 
@@ -191,21 +191,35 @@ The hook requires Python 3.10 or newer. GitManager installs only into the reposi
 
 ---
 
-## 6. Windows production installer and signing
+## 6. Windows installer and signing
 
-On Windows, `py build.py --build='windows(10,x64)' --type=installer` prepares the architecture-matched private CPython runtime, builds GitManager and its sidecars, then uses **Master Packager Dev (MPDEV) as the required MSI/MSIX packager**. Tauri creates the NSIS setup executable as the fallback:
+On Windows, `py build.py --build='windows(10,x64)' --type=installer` prepares the architecture-matched private CPython runtime, builds GitManager and its sidecars, then creates the normal per-user **Tauri + NSIS** installer:
 
-    build/.rcache/x86_64-pc-windows-msvc/release/bundle/nsis/GitManager-Setup.exe
-    build/.rcache/windows-installers/*.msi
-    build/.rcache/windows-installers/*.msix
+```text
+build/dist/windows-x64/installer/GitManager-Setup.exe
+```
 
-MPDEV runs automatically for every Windows installer target. The Windows build does not create a WiX MSI. The separate `py build.py --store=msix` command builds a Microsoft Store identity MSIX locally using the Partner Center identity configured in the environment.
+The NSIS installer can be built unsigned. A trusted Authenticode certificate is optional for public releases; without one, Windows may show the usual unknown-publisher or SmartScreen warning. The normal Windows build creates no MSI.
+
+The Microsoft Store package is a separate output. Set all four identity/display values to the exact values from Partner Center, then run:
+
+```powershell
+$env:MSIX_PUBLISHER = "CN=Your exact Partner Center publisher"
+$env:MSIX_IDENTITY_NAME = "YourPartnerCenterIdentityName"
+$env:MSIX_PUBLISHER_DISPLAY_NAME = "Your Partner Center publisher display name"
+$env:MSIX_DISPLAY_NAME = "Your reserved Store app name"
+py build.py --store=msix
+```
+
+The Windows SDK's `MakeAppx.exe` creates an unsigned MSIX for Partner Center. Microsoft signs the package after certification; Partner Center does not issue a reusable PFX certificate for local signing. See [Windows packaging](docs/windows-packaging.md) and [Store packaging](docs/store-packaging.md).
 
 The build also creates a separate first-run helper alongside the native binaries:
 
-    build/.rcache/x86_64-pc-windows-msvc/release/GitManager-Setup.exe
+```text
+build/.rcache/x86_64-pc-windows-msvc/release/gitmanager-setup.exe
+```
 
-That helper is bundled into the installed app as a Tauri sidecar. It is a tiny, dependency-free Rust launcher; it does not replace or duplicate Tauri. On first launch, the main Tauri app hands its executable path to the helper. The helper relaunches that same Tauri app with `--setup`, so the actual workspace wizard is still rendered by GitManager's Tauri UI/runtime. The helper is built for every supported OS: `GitManager-Setup.exe` on Windows and `GitManager-Setup` on Linux/macOS. The same first-run flow asks for the main repository folder, supports additional scan roots, and then continues into GitManager. If the sidecar is unavailable in a development build, the in-process wizard remains as a fallback.
+That helper is bundled into the installed app as a Tauri sidecar. It is a tiny, dependency-free Rust launcher; it does not replace or duplicate Tauri. On first launch, the main Tauri app hands its executable path to the helper. The helper relaunches that same Tauri app with `--setup`, so the actual workspace wizard is still rendered by GitManager's Tauri UI/runtime. The helper is built for every supported OS: `gitmanager-setup.exe` on Windows and `gitmanager-setup` on Linux/macOS. The same first-run flow asks for the main repository folder, supports additional scan roots, and then continues into GitManager. If the sidecar is unavailable in a development build, the in-process wizard remains as a fallback.
 
 The Windows installer copies the private CPython runtime after application files have been extracted. It lives under the current user's GitManager data directory and is used only by the bundled Developer Cleaner. It does not install Python machine-wide or modify PATH.
 
@@ -218,8 +232,7 @@ The Windows installer copies the private CPython runtime after application files
 
 GitManager does not export or store the certificate's private key. A self-signed certificate creates a cryptographic signature but does not establish public trust on other computers. For public downloads, use a certificate chaining to a Windows-trusted code-signing authority; SmartScreen reputation can still take time to build. GitManager itself remains free; code-signing certificates are a separate publisher cost.
 
-For tagged Windows CI releases, configure repository secrets `WINDOWS_SIGNING_CERTIFICATE` (base64 PFX) and `WINDOWS_SIGNING_PASSWORD`, plus the repository variable `WINDOWS_SIGNING_THUMBPRINT`. The workflow imports the certificate only on its ephemeral runner, signs the application, service and setup package, verifies the signature, then removes the temporary PFX and certificate. Never commit PFX files, passwords or private keys.
-
+For tagged Windows CI releases, configure repository secrets `WINDOWS_SIGNING_CERTIFICATE` (base64 PFX) and `WINDOWS_SIGNING_PASSWORD`, plus the repository variable `WINDOWS_SIGNING_THUMBPRINT`. The workflow imports the certificate only on its ephemeral runner, signs the application and NSIS setup package, verifies the signature, then removes the temporary PFX and certificate. Never commit PFX files, passwords or private keys.
 
 ## 7. Per-user application storage and installation
 

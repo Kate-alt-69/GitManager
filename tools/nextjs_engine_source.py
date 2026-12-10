@@ -127,7 +127,7 @@ def request_bytes(
                 if resumable and response_offset:
                     if status == 206:
                         content_range = response.headers.get("Content-Range", "")
-                        match = re.fullmatch(r"bytes (\d+)-(\d+)/(?:\d+|\*)", content_range.strip())
+                        match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+|\*)", content_range.strip())
                         if not match or int(match.group(1)) != response_offset:
                             raise RuntimeError(
                                 "The Engine archive server returned an invalid Content-Range while resuming; "
@@ -162,7 +162,7 @@ def request_bytes(
                         )
                 elif resumable and status == 206:
                     content_range = response.headers.get("Content-Range", "")
-                    match = re.fullmatch(r"bytes (\d+)-(\d+)/(?:\d+|\*)", content_range.strip())
+                    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+|\*)", content_range.strip())
                     if not match or int(match.group(1)) != 0:
                         raise RuntimeError("The Engine archive server returned an unexpected partial response.")
                     range_start, range_end = int(match.group(1)), int(match.group(2))
