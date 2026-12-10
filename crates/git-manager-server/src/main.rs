@@ -54,7 +54,7 @@ fn validate_ipc_arguments(arguments: &[std::ffi::OsString]) -> Result<(), String
 }
 
 fn main() {
-    if gitmanager_service::try_run_as_windows_service() {
+    if gitmanager_server::try_run_as_windows_service() {
         return;
     }
 
@@ -64,7 +64,7 @@ fn main() {
         std::process::exit(2);
     }
 
-    gitmanager_service::run();
+    gitmanager_server::run();
 }
 
 #[cfg(test)]
