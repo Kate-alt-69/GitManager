@@ -204,7 +204,7 @@ fn stop_legacy_background_service() {
             .args(["/Delete", "/TN", LEGACY_TASK, "/F"])
             .output();
         let _ = hidden_command("taskkill.exe")
-            .args(["/IM", "git-manager-server.exe", "/T", "/F"])
+            .args(["/IM", "git-manager-service.exe", "/T", "/F"])
             .output();
         let _ = hidden_command("sc.exe").args(["stop", "GitManagerUpdateSvc"]).output();
         let _ = hidden_command("sc.exe").args(["delete", "GitManagerUpdateSvc"]).output();
