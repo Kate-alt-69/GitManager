@@ -12,7 +12,7 @@ use gitmanager_core::{
 /// One typed read of the server-owned workspace state.
 #[derive(Debug, Clone)]
 pub struct WorkspaceSnapshot {
-    pub service: ServiceStatus,
+    pub server: ServiceStatus,
     pub repositories: IndexedRepoSummary,
     pub tasks: TaskManagerSnapshot,
     pub notifications: Vec<AppNotification>,
@@ -76,7 +76,7 @@ impl WorkspaceStore {
         F: FnOnce() -> Result<String, String> + Send + 'static,
     {
         if self.loading {
-            self.action_status = Some("Another service request is already running.".to_string());
+            self.action_status = Some("Another server request is already running.".to_string());
             cx.notify();
             return;
         }
@@ -133,13 +133,13 @@ impl GitManagerServer {
     pub fn load_workspace() -> Result<WorkspaceSnapshot, String> {
         // One authenticated request returns the complete UI snapshot and the
         // service status from the same response frame.
-        let (service, payload) = crash_helper::service_load_workspace_snapshot()?;
-        if service.service_generation < crash_helper::SERVICE_GENERATION
-            || service.protocol_version < crash_helper::SERVICE_PROTOCOL_VERSION
+        let (server, payload) = crash_helper::service_load_workspace_snapshot()?;
+        if server.service_generation < crash_helper::SERVICE_GENERATION
+            || server.protocol_version < crash_helper::SERVICE_PROTOCOL_VERSION
         {
             return Err(format!(
-                "The background service is outdated (generation {}, protocol {}). Restart GitManager to update it.",
-                service.service_generation, service.protocol_version
+                "The background server is outdated (generation {}, protocol {}). Restart GitManager to update it.",
+                server.service_generation, server.protocol_version
             ));
         }
 
@@ -303,7 +303,7 @@ fn decode_field<T: serde::de::DeserializeOwned>(
     description: &str,
 ) -> Result<T, String> {
     let value = payload.get(field).cloned().ok_or_else(|| {
-        format!("The background service omitted the {description} field from its workspace snapshot.")
+        format!("The background server omitted the {description} field from its workspace snapshot.")
     })?;
     decode(value, description)
 }
@@ -313,7 +313,7 @@ fn decode<T: serde::de::DeserializeOwned>(
     description: &str,
 ) -> Result<T, String> {
     serde_json::from_value(value)
-        .map_err(|error| format!("The background service returned an invalid {description}: {error}"))
+        .map_err(|error| format!("The background server returned an invalid {description}: {error}"))
 }
 
 #[cfg(test)]
