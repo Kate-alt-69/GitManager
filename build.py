@@ -3494,10 +3494,10 @@ def main() -> int:
     os.environ["GITMANAGER_BUILD_SHA"] = resolve_build_sha(project_root)
     os.environ["CARGO_TARGET_DIR"] = str(project_root / "build" / ".rcache")
 
-    if args.ui == "gpui" and args.build_type == "installer":
+    if args.mode == "build" and args.ui == "gpui" and args.build_type == "installer":
         log_err("The GPUI installer pipeline is not wired yet. Use --type app, or explicitly select --ui tauri for the legacy installer.")
         return 2
-    if args.ui == "gpui" and args.store_target:
+    if args.mode == "build" and args.ui == "gpui" and args.store_target:
         log_err("Store packaging is still tied to the legacy Tauri payload. Use --ui tauri for --store until GPUI store packaging is implemented.")
         return 2
 
