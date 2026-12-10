@@ -253,7 +253,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
             "arm64",
         )
         self.assertIn('Publisher="CN=Kastrick &amp; Co"', rendered)
-        self.assertIn('PublisherDisplayName="Kastrick &amp; Co"', rendered)
+        self.assertIn("<PublisherDisplayName>Kastrick &amp; Co</PublisherDisplayName>", rendered)
+        self.assertIn("<DisplayName>GitManager &amp; Tools</DisplayName>", rendered)
         self.assertIn('DisplayName="GitManager &amp; Tools"', rendered)
         self.assertIn('Name="Store.Identity"', rendered)
         self.assertIn('Version="1.2.3.0"', rendered)
