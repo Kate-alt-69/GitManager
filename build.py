@@ -911,7 +911,7 @@ def stage_windows_mpdev_package(project_root: Path, toolchain_arg: str, release:
         "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
         "gitmanager-setup.exe": sidecar_dir / f"gitmanager-setup-{triple}.exe",
         "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
-        "gitmanager.service.exe": sidecar_dir / f"gitmanager.service-{triple}.exe",
+        "gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe",
     }
     missing = [name for name, source in sidecars.items() if not source.is_file()]
     if missing:
@@ -1453,7 +1453,7 @@ def report_dependency_count(project_root: Path, toolchain_arg: str) -> None:
         command_prefix.append(toolchain_arg)
 
     package_graphs: Dict[str, set] = {}
-    for package in ("git-manager", "gitm-cli", "gitmanager-setup", "crash-helper", "gitmanager-service"):
+    for package in ("git-manager", "gitm-cli", "gitmanager-setup", "crash-helper", "gitmanager-server"):
         command = command_prefix + [
             "tree",
             "--package", package,
@@ -1480,7 +1480,7 @@ def report_dependency_count(project_root: Path, toolchain_arg: str) -> None:
         package_graphs.get("gitm-cli", set())
         | package_graphs.get("gitmanager-setup", set())
         | package_graphs.get("crash-helper", set())
-        | package_graphs.get("gitmanager-service", set())
+        | package_graphs.get("gitmanager-server", set())
     ) - package_graphs.get("git-manager", set())
     complete_build_packages = set().union(*package_graphs.values()) if package_graphs else set()
 
@@ -2447,8 +2447,8 @@ def build_gitm_sidecar(
             f"crash_helper-{binary_triple}{executable_suffix}",
         ),
         (
-            binary_dir / f"gitmanager-service{executable_suffix}",
-            f"gitmanager.service-{binary_triple}{executable_suffix}",
+            binary_dir / f"gitmanager-server{executable_suffix}",
+            f"gitmanager.server-{binary_triple}{executable_suffix}",
         ),
     ]
 
@@ -3020,14 +3020,14 @@ def publish_build_outputs(
             f"gitm{suffix}": sidecar_dir / f"gitm-{target.triple}{suffix}",
             f"gitmanager-setup{suffix}": sidecar_dir / f"gitmanager-setup-{target.triple}{suffix}",
             f"crash_helper{suffix}": sidecar_dir / f"crash_helper-{target.triple}{suffix}",
-            f"gitmanager.service{suffix}": sidecar_dir / f"gitmanager.service-{target.triple}{suffix}",
+            f"gitmanager.server{suffix}": sidecar_dir / f"gitmanager.server-{target.triple}{suffix}",
         }
         names = (
             f"gitmanager{suffix}",
             f"gitm{suffix}",
             f"gitmanager-setup{suffix}",
             f"crash_helper{suffix}",
-            f"gitmanager.service{suffix}",
+            f"gitmanager.server{suffix}",
             setup_alias,
         )
         app_dir = output_root / "app"
