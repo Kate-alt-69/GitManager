@@ -57,9 +57,9 @@ mod tests {
 
     #[test]
     fn legacy_worker_names_are_distinguished_from_the_current_service() {
-        assert!(is_legacy_service_command(r"C:\GitManager\git-manager-server.exe"));
-        assert!(is_legacy_service_command("/opt/gitmanager/git-manager-server"));
-        assert!(!is_legacy_service_command(r"C:\GitManager\gitmanager-server.exe"));
+        assert!(is_legacy_service_command(r"C:\GitManager\git-manager-service.exe"));
+        assert!(is_legacy_service_command("/opt/gitmanager/git-manager-service"));
+        assert!(!is_legacy_service_command(r"C:\GitManager\gitmanager.server.exe"));
     }
 
     #[cfg(unix)]
@@ -137,9 +137,9 @@ mod tests {
     }
     #[test]
     fn legacy_worker_detection_matches_only_the_old_executable_identity() {
-        assert!(is_legacy_service_command("/opt/gitmanager/git-manager-server"));
-        assert!(is_legacy_service_command("--command=git-manager-server"));
-        assert!(is_legacy_service_command(r"C:\\GitManager\\git-manager-server.exe"));
+        assert!(is_legacy_service_command("/opt/gitmanager/git-manager-service"));
+        assert!(is_legacy_service_command("--command=git-manager-service"));
+        assert!(is_legacy_service_command(r"C:\\GitManager\\git-manager-service.exe"));
         assert!(!is_legacy_service_command("/opt/gitmanager/gitmanager.server"));
         assert!(!is_legacy_service_command("gitmanager-server"));
     }
@@ -151,12 +151,12 @@ mod tests {
 fn is_legacy_service_command(command: &str) -> bool {
     command.split_whitespace().any(|argument| {
         let argument = argument.trim_matches('"').trim_matches('\'');
-        if argument == "--command=git-manager-server" {
+        if argument == "--command=git-manager-service" {
             return true;
         }
         let normalized = argument.replace('\\', "/");
         let executable_name = normalized.rsplit('/').next().unwrap_or(&normalized);
-        matches!(executable_name, "git-manager-server" | "git-manager-server.exe")
+        matches!(executable_name, "git-manager-service" | "git-manager-service.exe" | "gitmanager-service" | "gitmanager-service.exe")
     })
 }
 
@@ -443,7 +443,9 @@ fn is_core_service_command(command: &str) -> bool {
             | "gitmanager.server.exe"
             | "gitmanager-server"
             | "gitmanager-server.exe"
-    ) || arguments.any(|argument| argument == "--command=gitmanager.server")
+            | "gitmanager.service"
+            | "gitmanager.service.exe"
+    ) || arguments.any(|argument| argument == "--command=gitmanager.server" || argument == "--command=gitmanager.service")
 }
 
 #[cfg(windows)]
@@ -465,7 +467,7 @@ fn stop_outdated_core_service(reported_pid: u32) {
             let filter = format!("USERNAME eq {username}");
             // Installed builds use the dotted sidecar name; older development
             // builds used the hyphenated Cargo binary name.
-            for image_name in ["gitmanager.server.exe", "gitmanager-server.exe"] {
+            for image_name in ["gitmanager.server.exe", "gitmanager-server.exe", "gitmanager.service.exe", "gitmanager-service.exe"] {
                 let _ = hidden_command("taskkill.exe")
                     .args(["/FI", &filter, "/IM", image_name, "/T", "/F"])
                     .output();
