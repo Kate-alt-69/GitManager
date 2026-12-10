@@ -14,7 +14,7 @@
 
 - **Rust Toolchain Detection & Version Adaptation**:
   - Checks if `rustc` and `cargo` are installed in `PATH` or `~/.cargo/bin`.
-  - Compares the installed version against the workspace baseline (`1.88.0`, required by the filesystem watcher). If a **different version is already installed** on your machine (newer, custom/nightly, or older), `build.py` **automatically uses the version you already have installed** (or picks the best already-installed `rustup` toolchain if multiple exist locally) instead of failing or forcing a toolchain re-download.
+  - Requires Rust `1.100.0` or newer for the GPUI Kit 0.13 dependency graph. `build.py` reuses a compatible installed toolchain, selects a compatible rustup toolchain when available, and stops with the exact install command when every installed compiler is too old.
 - **Pure-Rust `tauri-cli` (`cargo tauri`) Detection**:
   - Uses the Rust `cargo-tauri` crate binary if already installed, or installs it when needed for a build.
 - **OS Native Library Check**:
