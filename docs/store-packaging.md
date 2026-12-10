@@ -45,7 +45,7 @@ A locally generated bundle is for testing. A Flathub submission still needs Flat
 
 ## Microsoft Store MSIX
 
-The Windows Store package is built separately from the normal NSIS installer. GitManager uses the Windows SDK's `MakeAppx.exe` directly; MPDEV is not part of the build.
+The Windows Store package is built separately from the normal NSIS installer. GitManager uses the Windows SDK's `MakeAppx.exe` directly.
 
 Set these environment variables in the same PowerShell session using the exact values shown for the app in Partner Center:
 
