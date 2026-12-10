@@ -53,7 +53,7 @@ py build.py --store=msix     # Windows
 
 The `all` selection means all architectures supported by the current host OS. A Windows machine will not attempt to compile a macOS app or Linux package. The build script does not dispatch builds to GitHub Actions. See [docs/build-matrix.md](docs/build-matrix.md) for supported architectures and local toolchain requirements.
 
-Windows installer builds automatically use MPDEV for both MSI and MSIX; Tauri's NSIS setup remains the fallback. See [docs/windows-packaging.md](docs/windows-packaging.md). Flatpak and Microsoft Store packaging are separate local streams; Linux Homebrew remains deferred. See [docs/store-packaging.md](docs/store-packaging.md).
+Windows desktop installer builds use Tauri + NSIS. The separate Microsoft Store MSIX uses the Windows SDK's MakeAppx tool and Partner Center identity. See [docs/windows-packaging.md](docs/windows-packaging.md). Flatpak and Microsoft Store packaging are separate local streams; Linux Homebrew remains deferred. See [docs/store-packaging.md](docs/store-packaging.md).
 
 ---
 
