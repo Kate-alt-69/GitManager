@@ -116,18 +116,18 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
             "crash_helper-x86_64-pc-windows-msvc.exe",
             "crash_helper-i686-pc-windows-msvc.exe",
             "crash_helper-aarch64-pc-windows-msvc.exe",
-            "gitmanager.service.exe",
-            "gitmanager.service-x86_64-pc-windows-msvc.exe",
-            "gitmanager.service-i686-pc-windows-msvc.exe",
-            "gitmanager.service-aarch64-pc-windows-msvc.exe",
-            "gitmanager-service.exe",
-            "git-manager-service.exe",
+            "gitmanager.server.exe",
+            "gitmanager.server-x86_64-pc-windows-msvc.exe",
+            "gitmanager.server-i686-pc-windows-msvc.exe",
+            "gitmanager.server-aarch64-pc-windows-msvc.exe",
+            "gitmanager-server.exe",
+            "git-manager-server.exe",
         ):
             self.assertIn(f'/IM "{image}"', hooks)
         self.assertIn('schtasks.exe" /Delete /TN "GitManager Core Service" /F', hooks)
         self.assertIn('$UpdateMode <> 1', hooks)
         self.assertIn(r'IfFileExists "$INSTDIR\crash_helper.exe"', hooks)
-        self.assertIn(r'IfFileExists "$INSTDIR\gitmanager.service.exe"', hooks)
+        self.assertIn(r'IfFileExists "$INSTDIR\gitmanager.server.exe"', hooks)
         self.assertIn(r'StrCpy $0 "$INSTDIR\resources\python\python.exe"', hooks)
         self.assertIn('IfFileExists "$0" 0 python_runtime_missing', hooks)
         self.assertIn('"$R7" --stop-service', hooks)
@@ -178,22 +178,22 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
 
         self.assertNotIn("services", desktop)
         self.assertNotIn("services", store)
-        self.assertIn('"gitmanager.service.exe": sidecar_dir / f"gitmanager.service-{triple}.exe"', build_source)
-        self.assertIn('"gitmanager.service.exe"', store_source)
+        self.assertIn('"gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe"', build_source)
+        self.assertIn('"gitmanager.server.exe"', store_source)
         self.assertIn('"/SC", "ONLOGON"', watcher_source)
         self.assertIn("git-manager.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("git-manager-service.exe", desktop["msi"]["detectRunningProcesses"])
+        self.assertIn("git-manager-server.exe", desktop["msi"]["detectRunningProcesses"])
         self.assertIn("gitmanager.exe", desktop["msi"]["detectRunningProcesses"])
         self.assertIn("crash_helper.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("gitmanager.service.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("gitmanager-service.exe", desktop["msi"]["detectRunningProcesses"])
+        self.assertIn("gitmanager.server.exe", desktop["msi"]["detectRunningProcesses"])
+        self.assertIn("gitmanager-server.exe", desktop["msi"]["detectRunningProcesses"])
         for sidecar in (
             "crash_helper-x86_64-pc-windows-msvc.exe",
             "crash_helper-i686-pc-windows-msvc.exe",
             "crash_helper-aarch64-pc-windows-msvc.exe",
-            "gitmanager.service-x86_64-pc-windows-msvc.exe",
-            "gitmanager.service-i686-pc-windows-msvc.exe",
-            "gitmanager.service-aarch64-pc-windows-msvc.exe",
+            "gitmanager.server-x86_64-pc-windows-msvc.exe",
+            "gitmanager.server-i686-pc-windows-msvc.exe",
+            "gitmanager.server-aarch64-pc-windows-msvc.exe",
         ):
             self.assertIn(sidecar, desktop["msi"]["detectRunningProcesses"])
         self.assertIn("GitManager Background Service", watcher_source)
@@ -381,7 +381,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
             '@tracked_work("Rust target components")', 1
         )[0]
         self.assertIn('command.extend(["build", "--workspace", "--lib", "--bins"])', sidecar_builder)
-        for binary in ("gitm", "gitmanager-setup", "crash_helper", "gitmanager-service"):
+        for binary in ("gitm", "gitmanager-setup", "crash_helper", "gitmanager-server"):
             self.assertIn(binary, sidecar_builder)
 
     def test_installer_pipeline_compiles_every_selected_target_before_packaging(self):
@@ -619,8 +619,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         core_library = (ROOT / "crates" / "gitmanager-core" / "src" / "lib.rs").read_text(encoding="utf-8")
         core_preferences = (ROOT / "crates" / "gitmanager-core" / "src" / "app_preferences.rs").read_text(encoding="utf-8")
         desktop_manifest = (ROOT / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
-        service_manifest = (ROOT / "crates" / "git-manager-service" / "Cargo.toml").read_text(encoding="utf-8")
-        archive_watcher = (ROOT / "crates" / "git-manager-service" / "src" / "archive_watcher.rs").read_text(encoding="utf-8")
+        service_manifest = (ROOT / "crates" / "git-manager-server" / "Cargo.toml").read_text(encoding="utf-8")
+        archive_watcher = (ROOT / "crates" / "git-manager-server" / "src" / "archive_watcher.rs").read_text(encoding="utf-8")
         crash_helper_manifest = (ROOT / "crates" / "crash-helper" / "Cargo.toml").read_text(encoding="utf-8")
         desktop_source = (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
 
@@ -733,8 +733,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertNotIn("gitmanager_core::account_store::save_account(", desktop_source)
 
         desktop_watcher = (ROOT / "src-tauri" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
-        service_source = (ROOT / "crates" / "git-manager-service" / "src" / "background_service.rs").read_text(encoding="utf-8")
-        service_watcher = (ROOT / "crates" / "git-manager-service" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
+        service_source = (ROOT / "crates" / "git-manager-server" / "src" / "background_service.rs").read_text(encoding="utf-8")
+        service_watcher = (ROOT / "crates" / "git-manager-server" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
         self.assertIn("crash_helper::with_repository_operation_lock", service_watcher)
         self.assertIn("check_single_repo_for_remote_update_locked", service_watcher)
         self.assertIn("apply_repository_update_locked", service_watcher)
