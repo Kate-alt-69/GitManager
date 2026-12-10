@@ -20,11 +20,7 @@ try {
         @{ Name = "Square44x44Logo.png"; Width = 44; Height = 44 },
         @{ Name = "Square150x150Logo.png"; Width = 150; Height = 150 }
     )) {
-        $bitmap = New-Object System.Drawing.Bitmap(
-            $asset.Width,
-            $asset.Height,
-            [System.Drawing.Imaging.PixelFormat]::Format32bppArgb
-        )
+        $bitmap = [System.Drawing.Bitmap]::new($asset.Width, $asset.Height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
         try {
             $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
             try {
