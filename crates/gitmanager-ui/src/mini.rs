@@ -112,7 +112,7 @@ impl Render for MiniSurface {
                     .border_color(cx.theme().border)
                     .child(div().font_medium().child("Server unavailable"))
                     .child(div().text_sm().child(error.clone()))
-                    .child(Button::new("retry-service").label("Retry connection").on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))),
+                    .child(Button::new("retry-server").label("Retry connection").on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))),
             );
         } else if let Some(snapshot) = &store.snapshot {
             let server_state = if snapshot.server.suspended {
