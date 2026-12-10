@@ -25,7 +25,7 @@ On Windows, `--build=all` prepares the supported Windows targets and the matchin
 
 ## Windows 10/11
 
-For Windows targets, setup checks for Visual Studio 2022 C++ Build Tools and the Windows SDK, Node.js 22, Master Packager Dev and NSIS. It installs only missing components after the confirmation prompt. WebView2 is already included with supported Windows 10 (version 1803+) and later installations.
+For Windows targets, setup checks for Visual Studio 2022 C++ Build Tools and the Windows SDK, Node.js 22 and NSIS. It installs only missing components after the confirmation prompt. The Windows SDK supplies MakeAppx for separate Microsoft Store MSIX builds. WebView2 is already included with supported Windows 10 (version 1803+) and later installations.
 
 Windows does not install Linux/Flatpak tools unless Linux or Flatpak was selected. To prepare Linux x64 on a Windows x64 machine, run:
 
@@ -82,7 +82,7 @@ A Windows or Linux machine cannot install Apple's macOS SDK or produce a native 
 
 | Output | Build host | Notes |
 | --- | --- | --- |
-| Windows x64/x86 MSI + MSIX + NSIS | Windows x64 | Requires MSVC, Windows SDK, MPDEV and NSIS |
+| Windows x64/x86 NSIS + Store MSIX | Windows x64 | Requires MSVC, Windows SDK and NSIS |
 | Windows ARM64 | Native Windows ARM64 | Current build selector does not cross-build ARM64 Windows from x64 |
 | Linux x64 DEB/RPM/AppImage | Native Linux x64 or x64 WSL2 | Requires GTK/WebKitGTK sysroot |
 | Flatpak x64 | Native Linux x64; WSL2 only if Bubblewrap smoke test passes | GNOME 51 runtime/SDK |
