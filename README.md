@@ -201,7 +201,7 @@ build/dist/windows-x64/installer/GitManager-Setup.exe
 
 The NSIS installer can be built unsigned. A trusted Authenticode certificate is optional for public releases; without one, Windows may show the usual unknown-publisher or SmartScreen warning. The normal Windows build creates no MSI.
 
-The Microsoft Store package is a separate output. Set `MSIX_PUBLISHER` and `MSIX_IDENTITY_NAME` to the exact values from Partner Center, then run:
+The Microsoft Store package is a separate output. Set all four identity/display values to the exact values from Partner Center, then run:
 
 ```powershell
 $env:MSIX_PUBLISHER = "CN=Your exact Partner Center publisher"
