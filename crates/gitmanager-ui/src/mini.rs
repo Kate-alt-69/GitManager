@@ -224,7 +224,7 @@ impl Render for MiniSurface {
         let store = self.workspace.read(cx).clone();
         if let Some(commits) = &self.commit_history {
             let mut timeline = v_flex().size_full().overflow_y_scrollbar().gap_2().p_4()
-                .child(div().font_semibold().child("Item history"));
+                .child(div().font_semibold().child("History"));
             if commits.is_empty() {
                 timeline = timeline.child(div().text_sm().text_color(cx.theme().muted_foreground)
                     .child("No commits changing this item were found in the current branch history."));
@@ -338,7 +338,7 @@ impl Render for MiniSurface {
                 PropertiesTab::History => {
                     panel = panel.child(property_row("Recorded changes", &properties.history.len().to_string()))
                         .child(Button::new("properties-open-history").label("Open History window")
-                            .on_click(cx.listener(|this, _, _, cx| this.open_rename_history(cx))))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_commit_history(cx))))
                         .child(property_row("Rename events", if properties.rename_events.is_empty() { "None detected" } else { "Detected in Git history" }))
                         .child(div().text_xs().text_color(cx.theme().muted_foreground)
                             .child("The separate History window keeps the fixed Properties panel uncluttered."));
