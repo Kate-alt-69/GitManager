@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-changed=windows/gitmanager.manifest");
+    println!("cargo:rerun-if-changed=../../src-tauri/icons/icon.ico");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
@@ -25,5 +26,16 @@ fn main() {
     println!(
         "cargo:rustc-link-arg-bin=gitmanager-ui=/MANIFESTINPUT:{}",
         manifest.display()
+    );
+
+    // Reuse the repository's canonical Windows icon for the native GPUI app.
+    // The ICO is embedded as an executable resource; it is not a runtime DLL.
+    let icon = manifest_dir.join("../../src-tauri/icons/icon.ico");
+    let icon = icon
+        .canonicalize()
+        .expect("GitManager's Windows application icon is missing");
+    println!(
+        "cargo:rustc-link-arg-bin=gitmanager-ui=/WIN32ICON:{}",
+        icon.display()
     );
 }
