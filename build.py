@@ -3070,10 +3070,13 @@ def publish_build_outputs(
             f"crash_helper{suffix}",
             f"gitmanager.server{suffix}",
             f"gitmanager.service{suffix}",
+            f"gitmanager-ui{suffix}",
             setup_alias,
         )
         app_dir = output_root / "app"
         app_dir.mkdir(parents=True, exist_ok=True)
+        if target.platform == "windows" and ui_backend == "gpui":
+            log_info("Publishing gitmanager-ui.exe as the native GPUI entry point; gitmanager.exe remains as a compatibility name.")
         missing = []
         for name in names:
             source = (
