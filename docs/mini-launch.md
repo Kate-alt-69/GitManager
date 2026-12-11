@@ -2,20 +2,20 @@
 
 GitManager's GPUI executable can be launched directly in Mini mode. Mini is a configured window host: command-line arguments select the panel, data provider, target, initial dimensions, window capabilities, and spawn location.
 
-The executable shipped in the app payload is `gitmanager-ui.exe` on Windows. Run it from the extracted `build/dist/<target>/app` directory so its sidecars and runtime files are beside it.
+The executable shipped in the app payload is `gitmanager.exe` on Windows. Run it from the extracted `build/dist/<target>/app` directory so its sidecars and runtime files are beside it.
 
 ## Properties panel
 
 A local file or folder inside a repository indexed by GitManager can be opened directly:
 
 ```powershell
-.\gitmanager-ui.exe --mini --panel=properties --info=properties.open --target=path:D:\Project_Customs\example-folder --target-type=folder --fixed-size=589x240 --able-to-maximise=false --spawn-location=middle-of-main
+.\gitmanager.exe --mini --panel=properties --info=properties.open --target=path:D:\Project_Customs\example-folder --target-type=folder --fixed-size=589x240 --able-to-maximise=false --spawn-location=middle-of-main
 ```
 
 Quote the complete `--target` argument when the path contains spaces:
 
 ```powershell
-.\gitmanager-ui.exe --mini --panel=properties --info=properties.open "--target=path:D:\Project Customs\example-folder" --target-type=folder --set-size=589x360
+.\gitmanager.exe --mini --panel=properties --info=properties.open "--target=path:D:\Project Customs\example-folder" --target-type=folder --set-size=589x360
 ```
 
 The target must exist and be inside a repository already indexed by GitManager. The Mini process asks `gitmanager.server` for the workspace index, resolves the containing repository, and requests the properties through the existing IPC API. The UI process does not open the repository with libgit2 or run Git commands itself.
@@ -71,7 +71,7 @@ The GPUI app build publishes one copy of each executable:
 
 ```text
 app/
-  gitmanager-ui.exe
+  gitmanager.exe
   gitm.exe
   crash_helper.exe
   gitmanager.server.exe
@@ -80,7 +80,7 @@ app/
     tools/
 ```
 
-- `gitmanager-ui.exe` is the only desktop entry point. There is no duplicate `gitmanager.exe` alias.
+- `gitmanager.exe` is the only desktop entry point; no second UI executable is published.
 - `gitmanager.server.exe` is the only background-server executable in the Windows GPUI payload. The legacy `gitmanager.service.exe` alias is not shipped.
 - `gitm.exe` is the separate command-line client; `crash_helper.exe` is the supervisor. Neither is a copy of the UI or server.
 - `resources/` contains runtime/data resources, not duplicate copies of the executables.
