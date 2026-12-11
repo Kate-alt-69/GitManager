@@ -2417,18 +2417,29 @@ def build_gitm_sidecar(
         log_err(f"Could not stage a GitManager runtime binary: {error}")
         return 1
 
-    setup_artifact_name = "GitManager-Setup.exe" if executable_suffix else "GitManager-Setup"
-    setup_artifact = binary_dir / setup_artifact_name
-    try:
-        shutil.copy2(staged[1], setup_artifact)
-    except OSError as error:
-        log_err(f"Could not stage the standalone setup helper at {setup_artifact}: {error}")
-        return 1
+    setup_artifact: Optional[Path] = None
+    if ui_backend == "tauri":
+        setup_artifact_name = "GitManager-Setup.exe" if executable_suffix else "GitManager-Setup"
+        setup_artifact = binary_dir / setup_artifact_name
+        setup_source = next(
+            (sidecar_dir / filename for _, filename in artifacts if filename.startswith("gitmanager-setup-")),
+            None,
+        )
+        if setup_source is None or not setup_source.is_file():
+            log_err("The Tauri setup-helper artifact is missing from the sidecar build.")
+            return 1
+        try:
+            shutil.copy2(setup_source, setup_artifact)
+        except OSError as error:
+            log_err(f"Could not stage the standalone setup helper at {setup_artifact}: {error}")
+            return 1
 
     if platform.system() == "Windows" and os.environ.get("WINDOWS_SIGNING_THUMBPRINT", "").strip():
         sign_script = project_root / "tools" / "sign_windows_file.ps1"
         if sign_script.is_file():
-            sign_targets = [*staged, setup_artifact]
+            sign_targets = list(staged)
+            if setup_artifact is not None:
+                sign_targets.append(setup_artifact)
             for sign_index, target in enumerate(sign_targets, start=1):
                 sign_cmd = [
                     "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
@@ -2446,24 +2457,34 @@ def build_gitm_sidecar(
                     return sign_rc
 
     if ui_backend == "gpui":
-        # GPUI's supervisor and server discovery search beside the running UI
-        # or under its resources directory. Keep development sidecars beside
-        # the Cargo-built executable; published app payloads use resources/.
+        # Development launches resolve each helper beside gitmanager.exe.
+        # The published app uses the same single-copy layout at app root.
+        mappings = [
+            ("gitm", "gitm-"),
+            ("crash_helper", "crash_helper-"),
+            ("gitmanager.server", "gitmanager.server-"),
+        ]
+        if "windows" not in binary_triple:
+            mappings.append(("gitmanager.service", "gitmanager.service-"))
         try:
-            for (_, staged_name), canonical_name in zip(
-                artifacts[:5],
-                ("gitm", "gitmanager-setup", "crash_helper", "gitmanager.server", "gitmanager.service"),
-            ):
+            for canonical_name, artifact_prefix in mappings:
+                artifact = next(
+                    (filename for _, filename in artifacts if filename.startswith(artifact_prefix)),
+                    None,
+                )
+                if artifact is None:
+                    raise FileNotFoundError(f"Missing GPUI sidecar artifact for {canonical_name}")
                 shutil.copy2(
-                    sidecar_dir / staged_name,
+                    sidecar_dir / artifact,
                     binary_dir / f"{canonical_name}{executable_suffix}",
                 )
         except OSError as error:
-            log_err(f"Could not stage GPUI development sidecars beside the UI: {error}")
+            log_err(f"Could not stage GPUI development sidecars beside gitmanager.exe: {error}")
             return 1
 
-    log_ok(f"Created standalone setup helper: {setup_artifact} ({setup_artifact.stat().st_size:,} bytes)")
-    return 0
+    if setup_artifact is not None:
+        log_ok(f"Created standalone setup helper: {setup_artifact} ({setup_artifact.stat().st_size:,} bytes)")
+
 
 
 @tracked_work("Rust target components")
