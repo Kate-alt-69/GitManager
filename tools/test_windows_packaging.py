@@ -413,6 +413,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('default="gpui"', parser)
         self.assertIn('default="app"', parser)
         self.assertIn('sidecar_dir / f"gitmanager-ui-{target.triple}{suffix}"', publish)
+        published_names = publish.split("names = (", 1)[1].split(")", 1)[0]
+        self.assertIn('f"gitmanager-ui{suffix}"', published_names)
         self.assertIn('"ui": ui_backend', publish)
         self.assertIn('sidecar_dir / f"gitmanager-ui-{triple}.exe"', source)
         self.assertIn('ui_backend="gpui"', source)
