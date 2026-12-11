@@ -34,8 +34,8 @@ The target must exist and be inside a repository already indexed by GitManager. 
 | `--target-type=pr:<number>` | Parses a pull-request number for a future PR panel. No PR Mini panel is registered yet. A leading `#` is accepted. |
 | `--fixed-size=<width>x<height>` | Opens at the requested dimensions and disables resizing. |
 | `--set-size=<width>x<height>` | Sets the initial dimensions while allowing resizing. |
-| `--able-to-maximise=true|false` | Controls whether the window may be maximised. |
-| `--spawn-location=middle-of-main|center-screen` | Selects the requested placement policy. |
+| `--able-to-maximise=true` or `--able-to-maximise=false` | Controls whether the window may be maximised. |
+| `--spawn-location=middle-of-main` or `--spawn-location=center-screen` | Selects the requested placement policy. |
 
 The size options are mutually exclusive. Dimensions are validated before the GPUI window is created (width 160–8192, height 120–8192). The default is a resizable 420x460 Mini window.
 
@@ -45,7 +45,7 @@ The size options are mutually exclusive. Dimensions are validated before the GPU
 - `set-size` maps to a resizable GPUI window with a 240x160 minimum.
 - The pinned GPUI API exposes resizability but does not expose a separate maximize switch. When `--able-to-maximise=false` is used, GitManager currently disables resizing too. This is deliberately conservative rather than claiming independent maximize control that the backend cannot provide.
 - `center-screen` centers the window on the active display.
-- `middle-of-main` is accepted as the default placement intent, but a standalone process does not yet receive the main window's native handle/bounds. Until parent-window handoff is implemented, standalone launches center on the active display and print a diagnostic. In-process Mini windows can be positioned relative to their owning Main window once that parent-bounds handoff is added.
+- `middle-of-main` is accepted as the default placement intent, but a standalone process does not yet receive the main window's native handle/bounds. Until parent-window handoff is implemented, standalone launches center on the active display and print a diagnostic. The in-process Properties popup still uses its existing GPUI placement; parent-relative positioning is not wired yet.
 
 ## Target and panel registration
 
