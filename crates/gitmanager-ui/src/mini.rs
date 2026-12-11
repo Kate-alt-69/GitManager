@@ -64,6 +64,9 @@ impl MiniSurface {
             commit_history: None,
             history_repo_path: Some(repo_path),
             expanded_history_commit: None,
+            expanded_history_details: None,
+            history_details_loading: false,
+            history_details_error: None,
             properties_tab: PropertiesTab::General,
         }
     }
@@ -303,7 +306,7 @@ impl Render for MiniSurface {
                         if self.history_details_loading {
                             row = row.child(div().text_sm().text_color(cx.theme().muted_foreground).child("Loading commit details…"));
                         } else if let Some(error) = &self.history_details_error {
-                            row = row.child(div().text_sm().text_color(cx.theme().danger).child(error.clone()));
+                            row = row.child(div().text_sm().text_color(cx.theme().muted_foreground).child(error.clone()));
                         } else if let Some(details) = &self.expanded_history_details {
                             row = row.child(div().text_sm().child(format!("Changed by {} <{}>", details.author_name, details.author_email)))
                                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!("Authored {}", details.authored_at)))
