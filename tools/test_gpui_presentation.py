@@ -36,6 +36,18 @@ class GpuiPresentationTests(unittest.TestCase):
         self.assertIn(".bg(rgb(0xeaf0f6))", source)
         self.assertIn(".bg(rgb(0xf5f7fa))", source)
 
+    def test_notification_panel_is_attached_to_the_top_right_header(self):
+        source = MAIN_VIEW.read_text(encoding="utf-8")
+        self.assertIn("let mut top_bar = v_flex()", source)
+        self.assertIn(".items_end()", source)
+        self.assertIn(".w(px(380.))", source)
+        self.assertIn("top_bar = top_bar.child(notification_panel)", source)
+
+    def test_windows_executable_embeds_the_repository_icon(self):
+        build_script = (ROOT / "crates" / "gitmanager-ui" / "build.rs").read_text(encoding="utf-8")
+        self.assertIn("/WIN32ICON:{}", build_script)
+        self.assertIn("../../src-tauri/icons/icon.ico", build_script)
+
 
 if __name__ == "__main__":
     unittest.main()
