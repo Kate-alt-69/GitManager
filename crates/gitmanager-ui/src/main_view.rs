@@ -197,6 +197,11 @@ impl MainView {
             _store_observer: observer,
             _filter_subscription: filter_subscription,
         };
+        Theme::change(
+            if view.theme_dark { ThemeMode::Dark } else { ThemeMode::Light },
+            None,
+            cx,
+        );
         if workspace.read(cx).snapshot.is_none() {
             view.refresh(cx);
         } else if let Some(path) = workspace.read(cx).snapshot.as_ref()
