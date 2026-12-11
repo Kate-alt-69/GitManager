@@ -58,6 +58,10 @@ The GPUI app payload is the default build output. Installer and Store packaging 
 
 ---
 
+### Direct GPUI Mini launch
+
+The packaged `gitmanager-ui.exe` can launch a configured Mini window directly. See [Mini launch arguments](docs/mini-launch.md) for Properties targets, sizing, and window options.
+
 ## 2. GitManager Core Server & Notifications
 
 Implemented in `crates/git-manager-server/src/background_service.rs`, `crates/git-manager-server/src/archive_watcher.rs`, `crates/gitmanager-core/src/scanner.rs`, `crates/gitmanager-core/src/git_info.rs`, `crates/gitmanager-core/src/notification_center.rs` and `crates/gitmanager-core/src/storage.rs`. The required `gitmanager.server` process owns repository discovery, the persisted local repository index, scheduled remote checks, archive watchers and notification history. The GPUI desktop UI starts it on demand and waits for an authenticated readiness handshake before enabling the workspace. The scan engine is compiled only into the server through the `scan-engine` Cargo feature; the desktop UI reads the shared persisted-index API and does not link the directory-walking module.
