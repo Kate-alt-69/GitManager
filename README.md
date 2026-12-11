@@ -206,11 +206,7 @@ On Windows, the default `py build.py --build='windows(10,x64)'` builds the GPUI 
 
 MPDEV runs automatically for every Windows installer target. The Windows build does not create a WiX MSI. The separate `py build.py --store=msix` command builds a Microsoft Store identity MSIX locally using the Partner Center identity configured in the environment.
 
-The build also creates a separate first-run helper alongside the native binaries:
-
-    build/.rcache/x86_64-pc-windows-msvc/release/GitManager-Setup.exe
-
-That helper is bundled into the app as a runtime sidecar. It is a tiny, dependency-free Rust launcher. On first launch, the main app hands its executable path to the helper. The helper relaunches that same app with `--setup`, so the workspace wizard is rendered by the active desktop UI. The helper is built for every supported OS: `GitManager-Setup.exe` on Windows and `GitManager-Setup` on Linux/macOS. The same first-run flow asks for the main repository folder, supports additional scan roots, and then continues into GitManager. If the sidecar is unavailable in a development build, the in-process wizard remains as a fallback.
+The legacy Tauri installer route also builds a `GitManager-Setup` bootstrap helper. That helper belongs only to the Tauri packaging path; it is not included in the native GPUI app payload. The GPUI application uses `gitmanager.exe` as its entry point and owns first-run setup directly.
 
 The Windows installer copies the private CPython runtime after application files have been extracted. It lives under the current user's GitManager data directory and is used only by the bundled Developer Cleaner. It does not install Python machine-wide or modify PATH.
 
