@@ -138,6 +138,10 @@ pub fn load_background_preferences() -> Result<AppPreferences, String> {
         preferences.archive_root = default_archive_root_string();
     }
     preferences.archive_trigger = preferences.archive_trigger.trim().to_ascii_lowercase();
+    preferences.theme_mode = preferences.theme_mode.trim().to_ascii_lowercase();
+    if !matches!(preferences.theme_mode.as_str(), "light" | "dark") {
+        preferences.theme_mode = "light".to_string();
+    }
     if !matches!(preferences.archive_trigger.as_str(), "manual" | "commit" | "change") {
         preferences.archive_trigger = "manual".to_string();
     }
@@ -157,6 +161,9 @@ pub fn save_background_preferences(preferences: &mut AppPreferences) -> Result<(
     }
     if !matches!(preferences.archive_trigger.as_str(), "manual" | "commit" | "change") {
         return Err("Archive trigger must be manual, commit, or change.".to_string());
+    }
+    if !matches!(preferences.theme_mode.as_str(), "light" | "dark") {
+        return Err("Theme mode must be light or dark.".to_string());
     }
     if !(250..=60_000).contains(&preferences.archive_quiet_ms) {
         return Err("Archive quiet period must be between 250 and 60000 milliseconds.".to_string());
