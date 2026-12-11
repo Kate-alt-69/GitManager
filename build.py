@@ -2370,28 +2370,13 @@ def build_gitm_sidecar(
         return result
 
     missing = [
-            str(source)
-            for source, _ in artifacts
-            if not source.is_file() or source.stat().st_size == 0
-        ]
-        if missing:
-            log_err("Cargo completed but workspace binaries are missing or empty: " + ", ".join(missing))
-            return 1
-
-        if fingerprint:
-            try:
-                completed_fingerprint, _ = workspace_build_fingerprint(
-                    project_root, binary_triple, profile, toolchain_arg
-                )
-                if completed_fingerprint == fingerprint:
-                    write_workspace_build_cache(
-                        cache_path, completed_fingerprint, artifacts, binary_triple, profile
-                    )
-                    log_ok(f"Saved verified Rust workspace outputs to {cache_path}.")
-                else:
-                    log_warn("Rust inputs changed during compilation; skipping cache creation for this build.")
-            except (OSError, RuntimeError) as error:
-                log_warn(f"Rust build succeeded, but its cache manifest could not be verified: {error}")
+        str(source)
+        for source, _ in artifacts
+        if not source.is_file() or source.stat().st_size == 0
+    ]
+    if missing:
+        log_err("Cargo completed but workspace binaries are missing or empty: " + ", ".join(missing))
+        return 1
 
     missing = [
         str(source)
