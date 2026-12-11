@@ -991,7 +991,7 @@ impl MainView {
                         .v_flex()
                         .gap_1()
                         .p_2()
-                        .bg(if self.theme_dark { rgb(0x2b323c) } else { rgb(0xffffff) })
+                        .bg(cx.theme().surface)
                         .border_1()
                         .border_color(if selected { rgb(0x4f83b8) } else if self.theme_dark { rgb(0x424b58) } else { rgb(0xd8dee8) })
                         .child(
@@ -1041,11 +1041,11 @@ impl MainView {
                         .v_flex()
                         .gap_2()
                         .p_3()
-                        .bg(if self.theme_dark { rgb(0x2b323c) } else { rgb(0xffffff) })
+                        .bg(cx.theme().surface)
                         .border_1()
                         .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xe0e5ec) })
-                        .child(div().h_3().w_32().bg(if self.theme_dark { rgb(0x3b434e) } else { rgb(0xe9edf2) }))
-                        .child(div().h_2().w_48().bg(if self.theme_dark { rgb(0x333b45) } else { rgb(0xf0f2f5) })),
+                        .child(div().h_3().w_32().bg(cx.theme().muted))
+                        .child(div().h_2().w_48().bg(cx.theme().muted)),
                 );
             }
         } else {
@@ -1403,7 +1403,7 @@ impl MainView {
             .child(div().font_medium().child("Security"))
             .child(
                 div().v_flex().gap_2().p_3()
-                    .bg(if theme_dark { rgb(0x292f38) } else { rgb(0xe7ebf0) })
+                    .bg(cx.theme().surface)
                     .border_1().border_color(if theme_dark { rgb(0x424b58) } else { rgb(0xd3dae3) })
                     .child(
                         h_flex().items_center().justify_between()
@@ -1540,7 +1540,7 @@ impl Render for MainView {
                             .border_b_1()
                             .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xe5e9ef) })
                             .child(div().font_medium().child(notification.title.clone()))
-                            .child(div().text_sm().text_color(if self.theme_dark { rgb(0xb6c0ce) } else { rgb(0x536174) }).child(notification.body.clone()))
+                            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(notification.body.clone()))
                             .child(
                                 h_flex()
                                     .justify_end()
@@ -1555,7 +1555,7 @@ impl Render for MainView {
                     );
                 }
                 if snapshot.notifications.is_empty() {
-                    notification_panel = notification_panel.child(div().text_sm().text_color(if self.theme_dark { rgb(0xa4afbd) } else { rgb(0x687586) }).child("You're all caught up."));
+                    notification_panel = notification_panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child("You're all caught up."));
                 }
             } else {
                 notification_panel = notification_panel.child(div().text_sm().child("Notifications are unavailable until the server connects."));
