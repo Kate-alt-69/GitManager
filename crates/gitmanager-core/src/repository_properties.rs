@@ -233,6 +233,19 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
         }
     }
 
+    // A staged or untracked LFS pointer is still an LFS pointer even before
+    // it appears in HEAD. Only read small regular files; never load large
+    // working-tree content just to classify it.
+    if lfs_object_oid.is_none() && !is_directory && !is_symlink && metadata.len() <= 1024 {
+        if let Ok(bytes) = fs::read(&canonical) {
+            if let Some((oid, size)) = lfs_pointer(&bytes) {
+                item_type = "Git LFS pointer".to_string();
+                lfs_object_oid = Some(oid);
+                lfs_object_size_bytes = Some(size);
+            }
+        }
+    }
+
     let mut historical_sizes = HashMap::new();
     let mut history = Vec::new();
     let mut rename_events = Vec::new();
