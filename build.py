@@ -12,15 +12,8 @@ Features:
    - If `rustup` has multiple toolchains installed and the active default is older than
      recommended while another installed toolchain is newer, it can automatically select
      the best already-installed toolchain.
-3. Validates and auto-sanitizes `src-tauri/tauri.conf.json` for Tauri v2 schema compliance
-   (e.g. ensuring `withGlobalTauri` is placed strictly under `app`, never under `build`,
-   and verifying `frontendDist` points to Next.js Engine static output).
-4. Checks for the Rust `tauri-cli` (`cargo tauri`) crate binary:
-   - Uses the already-installed `cargo-tauri` version if present.
-   - If `cargo-tauri` is not installed, offers `--install-tauri-cli` or falls back cleanly
-     to building/running the pure-Rust `src-tauri` crate directly via `cargo build` / `cargo run`.
-5. Verifies OS-specific native libraries (WebView2/MSVC on Windows 10/11, WebKit2GTK on Linux,
-   Xcode Command Line Tools on macOS).
+3. Builds the native GPUI desktop application and its runtime sidecars directly with Cargo.
+4. Verifies OS-specific native libraries required by the selected GPUI target.
 """
 
 import argparse
@@ -1013,7 +1006,7 @@ def target_profile_dir(project_root: Path, release: bool = True) -> Path:
 
 
 def name_windows_setup_installer(project_root: Path, release: bool = True) -> Optional[Path]:
-    """Expose a stable, predictable setup.exe name after Tauri has bundled NSIS."""
+    """Expose a stable, predictable setup.exe name from the Windows NSIS output."""
     if platform.system() != "Windows":
         return None
     output_dir = target_profile_dir(project_root, release) / "bundle" / "nsis"
@@ -1163,7 +1156,7 @@ def setup_windows_packaging_tools() -> int:
 
 @tracked_work("Windows package preflight")
 def verify_windows_packaging_inputs(project_root: Path, ui_backend: str = "gpui") -> int:
-    """Validate shared Windows resources and, for Tauri, its installer configuration."""
+    """Validate shared Windows resources used by the GPUI app payload."""
     runtime_dir = project_root / "tools" / "runtime" / "python"
     required_runtime = ("python.exe", "python314.zip", "python314._pth")
     missing = [name for name in required_runtime if not (runtime_dir / name).is_file()]
@@ -2992,7 +2985,7 @@ def publish_build_outputs(
     bundle_formats: Optional[str] = None,
     ui_backend: str = "gpui",
 ) -> int:
-    """Copy the selected desktop app and runtime sidecars into build/dist."""
+    """Copy the selected GPUI desktop app and runtime sidecars into build/dist."""
     selector = os.environ.get("GITMANAGER_BUILD_SELECTOR", "").strip()
     try:
         _, targets = parse_build_selection(selector)
@@ -3301,7 +3294,7 @@ def run_build_or_dev(
 @tracked_work("Build command")
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="GitManager local dependency, architecture and installer build script"
+        description="GitManager native GPUI dependency, architecture and build script"
     )
     parser.add_argument(
         "mode",
@@ -3384,7 +3377,7 @@ def main() -> int:
     os.environ["CARGO_TARGET_DIR"] = str(project_root / "build" / ".rcache")
 
     if args.mode == "build" and args.build_type == "installer":
-        log_err("The native GPUI installer pipeline is not wired yet. Use --type app; this build script no longer builds the legacy Tauri application.")
+        log_err("The native GPUI installer pipeline is not wired yet. Use --type app.")
         return 2
     if args.mode == "build" and args.store_target:
         log_err("GPUI store packaging is not wired yet. The app build remains available with --type app.")
