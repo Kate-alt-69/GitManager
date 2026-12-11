@@ -275,7 +275,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
             let parent = commit.parent(0).map_err(|error| format!("Could not inspect parent commit: {error}"))?;
             let parent_tree = parent.tree().map_err(|error| format!("Could not inspect parent tree: {error}"))?;
             let changed = parent_tree.get_path(&relative)
-                .map(|previous| previous.id() != entry.id())
+                .map(|previous| previous.id() != entry.id() || previous.filemode() != entry.filemode())
                 .unwrap_or(true);
             if changed {
                 history.push(history_point(&commit));
