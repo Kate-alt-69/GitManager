@@ -44,10 +44,10 @@ impl Page {
 
     fn description(self) -> &'static str {
         match self {
-            Self::Repositories => "Local repositories indexed by the background server.",
+            Self::Repositories => "Your local repositories and working trees.",
             Self::Activity => "Git operations, notifications, and reversible history.",
             Self::Accounts => "Saved provider identities and cached repository access.",
-            Self::Settings => "Application behavior and background-server preferences.",
+            Self::Settings => "Appearance and application behavior.",
             Self::About => "Build, framework, license, and project information.",
         }
     }
@@ -57,6 +57,7 @@ pub struct MainView {
     workspace: Entity<WorkspaceStore>,
     page: Page,
     notifications_open: bool,
+    theme_dark: bool,
     selected_repo_id: Option<String>,
     repository_filter: Entity<InputState>,
     commit_message: Entity<InputState>,
@@ -98,6 +99,7 @@ impl MainView {
             workspace: workspace.clone(),
             page: Page::Repositories,
             notifications_open: false,
+            theme_dark: workspace.read(cx).snapshot.as_ref().map(|snapshot| snapshot.preferences.theme_mode == "dark").unwrap_or(false),
             selected_repo_id: None,
             repository_filter,
             commit_message,
@@ -564,21 +566,8 @@ impl MainView {
 
     fn render_status(&self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
         if store.loading {
-            return div()
-                .p_3()
-                .border_1()
-                .border_color(cx.theme().border)
-                .child("Connecting to gitmanager.server…");
-        }
-        if let Some(error) = &store.error {
-            return div()
-                .v_flex()
-                .gap_2()
-                .p_3()
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(div().font_medium().child("Background server unavailable"))
-                .child(div().text_sm().child(error.clone()));
+            return div().p_2().text_sm().text_color(cx.theme().muted_foreground)
+                .child("Loading workspace…");
         }
         if let Some(snapshot) = &store.snapshot {
             let state = if snapshot.server.suspended {
@@ -588,18 +577,12 @@ impl MainView {
             } else if snapshot.server.remote_check_running || snapshot.server.remote_check_pending {
                 "Checking remotes"
             } else {
-                "Connected"
+                "Ready"
             };
-            return div()
-                .h_flex()
-                .gap_2()
-                .p_3()
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(div().font_medium().child(format!("Server · {state}")))
-                .child(div().text_sm().child(snapshot.server.message.clone()));
+            return div().text_xs().text_color(cx.theme().muted_foreground)
+                .child(format!("Server · {state}"));
         }
-        div().p_3().child("Waiting for server state")
+        div()
     }
 
     fn render_repository_workspace(&mut self, repo_path: String, has_remote: bool, cx: &mut Context<Self>) -> Div {
@@ -1150,26 +1133,51 @@ impl MainView {
         false
     }
 
-    fn render_settings(&self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
-        let Some(snapshot) = &store.snapshot else {
-            return div().v_flex().gap_4().child(self.render_heading()).child(self.render_status(store, cx));
-        };
-        let preferences = &snapshot.preferences;
+    fn render_settings(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
+        let preferences = store.snapshot.as_ref()
+            .map(|snapshot| snapshot.preferences.clone())
+            .unwrap_or_default();
+        let connected = store.snapshot.is_some();
+        let theme_dark = self.theme_dark;
+        let theme_label = if theme_dark { "Dark" } else { "Light" };
         div()
             .v_flex()
             .gap_4()
             .child(self.render_heading())
+            .child(div().font_medium().child("Appearance"))
+            .child(
+                div().v_flex().gap_2().p_3()
+                    .border_1().border_color(cx.theme().border)
+                    .child(div().font_medium().child("Color theme"))
+                    .child(div().text_sm().text_color(cx.theme().muted_foreground)
+                        .child("Use the classic GitManager palette with light or dark surfaces."))
+                    .child(
+                        h_flex().items_center().justify_between()
+                            .child(div().font_medium().child(theme_label))
+                            .child(Switch::new("appearance-dark-mode")
+                                .label("Dark mode")
+                                .checked(theme_dark)
+                                .on_change(cx.listener(|this, value, _, cx| {
+                                    this.theme_dark = *value;
+                                    let mode = if *value { "dark" } else { "light" }.to_string();
+                                    this.update_preferences(cx, move |preferences| preferences.theme_mode = mode);
+                                    cx.notify();
+                                }))),
+                ),
+            )
             .child(div().font_medium().child("Notifications"))
             .child(
                 Switch::new("in-app-notifications")
                     .label("In-app notifications")
                     .checked(preferences.in_app_notifications_enabled)
+                    .disabled(!connected)
                     .on_change(cx.listener(|this, value, _, cx| this.update_preferences(cx, |preferences| preferences.in_app_notifications_enabled = *value))),
             )
             .child(
                 Switch::new("system-notifications")
                     .label("System notifications")
                     .checked(preferences.os_notifications_enabled)
+                    .disabled(!connected)
                     .on_change(cx.listener(|this, value, _, cx| this.update_preferences(cx, |preferences| preferences.os_notifications_enabled = *value))),
             )
             .child(div().font_medium().child("Repository indexing"))
@@ -1177,66 +1185,47 @@ impl MainView {
                 Switch::new("show-dependency-repositories")
                     .label("Show dependency repositories")
                     .checked(preferences.show_dependency_repositories)
+                    .disabled(!connected)
                     .on_change(cx.listener(|this, value, _, cx| this.update_preferences(cx, |preferences| preferences.show_dependency_repositories = *value))),
             )
             .child(
-                div()
-                    .v_flex()
-                    .gap_1()
-                    .p_3()
-                    .border_1()
-                    .border_color(cx.theme().border)
+                div().v_flex().gap_1().p_3().border_1().border_color(cx.theme().border)
                     .child(div().font_medium().child("Scan roots"))
-                    .child(div().text_sm().child(if preferences.scan_roots.is_empty() { "No scan roots configured".to_string() } else { preferences.scan_roots.join("\n") })),
+                    .child(div().text_sm().child(if preferences.scan_roots.is_empty() {
+                        "No scan roots configured".to_string()
+                    } else {
+                        preferences.scan_roots.join("\n")
+                    })),
             )
             .child(div().font_medium().child("Security"))
             .child(
-                div()
-                    .v_flex()
-                    .gap_2()
-                    .p_3()
-                    .bg(rgb(0xe7ebf0))
-                    .border_1()
-                    .border_color(rgb(0xd3dae3))
+                div().v_flex().gap_2().p_3()
+                    .bg(if theme_dark { rgb(0x292f38) } else { rgb(0xe7ebf0) })
+                    .border_1().border_color(if theme_dark { rgb(0x424b58) } else { rgb(0xd3dae3) })
                     .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .v_flex()
-                                    .gap_1()
-                                    .child(div().font_medium().text_color(rgb(0x667384)).child("Protect Git Push"))
-                                    .child(div().text_sm().text_color(rgb(0x778494)).child("Scan outgoing commits before GitManager starts a push.")),
-                            )
-                            .child(
-                                Switch::new("protect-git-push")
-                                    .checked(preferences.protect_git_push)
-                                    .disabled(!Self::security_worker_available())
-                                    .on_change(cx.listener(|this, value, _, cx| this.update_preferences(cx, |preferences| preferences.protect_git_push = *value))),
-                            ),
+                        h_flex().items_center().justify_between()
+                            .child(div().flex_1().min_w_0().v_flex().gap_1()
+                                .child(div().font_medium().child("Protect Git Push"))
+                                .child(div().text_sm().child("Scan outgoing commits before GitManager starts a push.")))
+                            .child(Switch::new("protect-git-push")
+                                .checked(preferences.protect_git_push)
+                                .disabled(!Self::security_worker_available() || !connected)
+                                .on_change(cx.listener(|this, value, _, cx| this.update_preferences(cx, |preferences| preferences.protect_git_push = *value)))),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0x778494))
-                            .child("Disabled · gitmanager.server has not confirmed that its security worker is healthy."),
-                    ),
+                    .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                        .child("Push protection stays enabled by default. The control unlocks when the server confirms its security worker is healthy.")),
             )
             .child(div().font_medium().child("Troubleshoot"))
             .child(
-                div()
-                    .v_flex()
-                    .gap_1()
-                    .p_3()
-                    .border_1()
-                    .border_color(cx.theme().border)
+                div().v_flex().gap_1().p_3().border_1().border_color(cx.theme().border)
                     .child(div().font_medium().child("Diagnostics and logs"))
-                    .child(div().text_sm().child("Live App, Server, and configured CloudNode logs will appear here. Search, severity/source filters, and per-source clear actions require the server log-stream IPC endpoint; that endpoint is not implemented yet. No log controls are shown until they can perform real actions.")),
+                    .child(div().text_sm().child("Live App, Server, and configured CloudNode logs will appear here when the log-stream endpoint is available.")),
             )
-            .child(div().text_sm().child("Preference changes are written by gitmanager.server."))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(if connected {
+                "Preference changes are saved by gitmanager.server."
+            } else {
+                "Workspace settings are available. Server-backed controls are read-only until the workspace connects."
+            }))
     }
 
     fn render_about(&self, cx: &mut Context<Self>) -> Div {
@@ -1275,7 +1264,7 @@ impl Render for MainView {
             .gap_2()
             .p_3()
             .border_r_1()
-            .border_color(rgb(0xd5dde7))
+            .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xd5dde7) })
             .child(
                 div()
                     .v_flex()
@@ -1332,9 +1321,9 @@ impl Render for MainView {
                 .v_flex()
                 .gap_2()
                 .p_3()
-                .bg(rgb(0xffffff))
+                .bg(if self.theme_dark { rgb(0x252b33) } else { rgb(0xffffff) })
                 .border_1()
-                .border_color(rgb(0xcbd5e1))
+                .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xcbd5e1) })
                 .child(div().font_semibold().child("Notifications"));
             if let Some(snapshot) = &store.snapshot {
                 for notification in snapshot.notifications.iter().take(5) {
@@ -1391,9 +1380,9 @@ impl Render for MainView {
         h_flex()
             .size_full()
             .items_stretch()
-            .bg(rgb(0xf3f5f8))
-            .text_color(rgb(0x202a36))
-            .child(navigation.bg(rgb(0xeaf0f6)))
-            .child(content.bg(rgb(0xf5f7fa)))
+            .bg(if self.theme_dark { rgb(0x1d2229) } else { rgb(0xf3f5f8) })
+            .text_color(if self.theme_dark { rgb(0xe5e9ef) } else { rgb(0x202a36) })
+            .child(navigation.bg(if self.theme_dark { rgb(0x252b33) } else { rgb(0xeaf0f6) }))
+            .child(content.bg(if self.theme_dark { rgb(0x20262e) } else { rgb(0xf5f7fa) }))
     }
 }
