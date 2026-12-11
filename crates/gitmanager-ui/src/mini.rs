@@ -244,6 +244,7 @@ impl MiniSurface {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
             window_min_size: Some(size(px(960.), px(620.))),
+            titlebar: Some(gpui_kit::TitlebarOptions { title: Some("GitManager".into()), ..Default::default() }),
             app_id: Some("gitmanager-main".into()),
             ..Default::default()
         };
@@ -317,6 +318,7 @@ impl MiniSurface {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
             window_min_size: Some(size(px(960.), px(620.))),
+            titlebar: Some(gpui_kit::TitlebarOptions { title: Some("GitManager".into()), ..Default::default() }),
             app_id: Some("gitmanager-main".into()),
             ..Default::default()
         };
