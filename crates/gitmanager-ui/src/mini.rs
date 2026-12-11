@@ -1,6 +1,6 @@
 use crate::main_view::MainView;
 use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
-use gitmanager_core::repository_properties::{RepositoryItemProperties, RenameEvent};
+use gitmanager_core::repository_properties::{HistoryPoint, RepositoryItemProperties, RenameEvent};
 use chrono::{Local, TimeZone};
 use gpui_component::scroll::ScrollableElement;
 use gpui_kit::component::{
@@ -19,6 +19,9 @@ pub struct MiniSurface {
     _store_observer: Subscription,
     properties: Option<RepositoryItemProperties>,
     rename_history: Option<Vec<RenameEvent>>,
+    commit_history: Option<Vec<HistoryPoint>>,
+    history_repo_path: Option<String>,
+    expanded_history_commit: Option<String>,
     properties_tab: PropertiesTab,
 }
 
@@ -31,6 +34,9 @@ impl MiniSurface {
             _store_observer: observer,
             properties: None,
             rename_history: None,
+            commit_history: None,
+            history_repo_path: None,
+            expanded_history_commit: None,
             properties_tab: PropertiesTab::General,
         };
         if workspace.read(cx).snapshot.is_none() {
@@ -39,7 +45,7 @@ impl MiniSurface {
         view
     }
 
-    pub fn new_properties(properties: RepositoryItemProperties, cx: &mut Context<Self>) -> Self {
+    pub fn new_properties(properties: RepositoryItemProperties, repo_path: String, cx: &mut Context<Self>) -> Self {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let observer = cx.observe(&workspace, |_, _, cx| cx.notify());
         Self {
@@ -47,6 +53,9 @@ impl MiniSurface {
             _store_observer: observer,
             properties: Some(properties),
             rename_history: None,
+            commit_history: None,
+            history_repo_path: Some(repo_path),
+            expanded_history_commit: None,
             properties_tab: PropertiesTab::General,
         }
     }
@@ -59,8 +68,58 @@ impl MiniSurface {
             _store_observer: observer,
             properties: None,
             rename_history: Some(events),
+            commit_history: None,
+            history_repo_path: None,
+            expanded_history_commit: None,
             properties_tab: PropertiesTab::General,
         }
+    }
+
+    fn new_commit_history(
+        commits: Vec<HistoryPoint>,
+        repo_path: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let observer = cx.observe(&workspace, |_, _, cx| cx.notify());
+        Self {
+            workspace,
+            _store_observer: observer,
+            properties: None,
+            rename_history: None,
+            commit_history: Some(commits),
+            history_repo_path: Some(repo_path),
+            expanded_history_commit: None,
+            properties_tab: PropertiesTab::History,
+        }
+    }
+
+    fn open_commit_history(&self, cx: &mut Context<Self>) {
+        let commits = self.properties.as_ref().map(|properties| properties.history.clone()).unwrap_or_default();
+        let repo_path = self.history_repo_path.clone().unwrap_or_default();
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(None, size(px(680.), px(560.)), cx)),
+            window_min_size: Some(size(px(560.), px(420.))),
+            app_id: Some("gitmanager-item-history".into()),
+            ..Default::default()
+        };
+        cx.open_window(options, |window, cx| {
+            let view = cx.new(|cx| Self::new_commit_history(commits, repo_path, cx));
+            cx.new(|cx| Root::new(view, window, cx))
+        }).detach_and_log_err(cx);
+    }
+
+    fn open_commit_in_main(&self, repo_path: String, oid: String, cx: &mut Context<Self>) {
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
+            window_min_size: Some(size(px(960.), px(620.))),
+            app_id: Some("gitmanager-main".into()),
+            ..Default::default()
+        };
+        cx.open_window(options, |window, cx| {
+            let view = cx.new(|cx| MainView::new_for_commit(window, repo_path, oid, cx));
+            cx.new(|cx| Root::new(view, window, cx))
+        }).detach_and_log_err(cx);
     }
 
     fn open_rename_history(&self, cx: &mut Context<Self>) {
@@ -162,6 +221,47 @@ fn property_row(label: &str, value: &str) -> Div {
 impl Render for MiniSurface {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.workspace.read(cx).clone();
+        if let Some(commits) = &self.commit_history {
+            let mut timeline = v_flex().size_full().overflow_y_scrollbar().gap_2().p_4()
+                .child(div().font_semibold().child("Item history"));
+            if commits.is_empty() {
+                timeline = timeline.child(div().text_sm().text_color(cx.theme().muted_foreground)
+                    .child("No commits changing this item were found in the current branch history."));
+            } else {
+                for commit in commits.iter().rev() {
+                    let oid = commit.oid.clone();
+                    let expanded = self.expanded_history_commit.as_deref() == Some(oid.as_str());
+                    let short_oid = oid.chars().take(10).collect::<String>();
+                    let date = Local.timestamp_opt(commit.timestamp, 0).single()
+                        .map(|value| value.format("%Y-%m-%d %H:%M").to_string())
+                        .unwrap_or_else(|| commit.timestamp.to_string());
+                    let mut row = v_flex().gap_1().p_3().border_1().border_color(cx.theme().border)
+                        .child(Button::new(("history-commit", short_oid.clone()))
+                            .label(format!("{}  ·  {}", date, commit.summary))
+                            .selected(expanded)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.expanded_history_commit = if this.expanded_history_commit.as_deref() == Some(oid.as_str()) {
+                                    None
+                                } else { Some(oid.clone()) };
+                                cx.notify();
+                            })));
+                    if expanded {
+                        let author = commit.author.clone();
+                        let full_oid = commit.oid.clone();
+                        let repo_path = self.history_repo_path.clone().unwrap_or_default();
+                        row = row.child(div().text_sm().child(format!("Changed by {author}")))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(commit.oid.clone()))
+                            .child(Button::new(("history-view-full", short_oid))
+                                .label("View full commit")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_commit_in_main(repo_path.clone(), full_oid.clone(), cx);
+                                })));
+                    }
+                    timeline = timeline.child(row);
+                }
+            }
+            return div().size_full().bg(cx.theme().background).text_color(cx.theme().foreground).child(timeline);
+        }
         if let Some(events) = &self.rename_history {
             let mut timeline = v_flex().size_full().overflow_y_scrollbar().gap_3().p_4()
                 .child(div().font_semibold().child("Rename history"));
@@ -188,7 +288,7 @@ impl Render for MiniSurface {
                 .map(|value| value.format("%Y-%m-%d %H:%M").to_string())
                 .unwrap_or_else(|| "Not available".to_string());
             let tab_button = |id: &'static str, label: &'static str, selected: bool| {
-                Button::new(id).label(label).on_click(cx.listener(move |this, _, _, cx| {
+                Button::new(id).label(label).selected(selected).on_click(cx.listener(move |this, _, _, cx| {
                     this.properties_tab = match id {
                         "properties-tab-object" => PropertiesTab::Object,
                         "properties-tab-history" => PropertiesTab::History,
