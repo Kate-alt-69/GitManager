@@ -465,7 +465,7 @@ impl Render for MiniSurface {
                 .child(tab_button("properties-tab-general", "General", self.properties_tab == PropertiesTab::General))
                 .child(tab_button("properties-tab-object", "Object", self.properties_tab == PropertiesTab::Object))
                 .child(tab_button("properties-tab-history", "History", self.properties_tab == PropertiesTab::History));
-            let mut panel = v_flex().size_full().gap_3().p_3()
+            let mut panel = v_flex().size_full().overflow_y_scrollbar().gap_3().p_3()
                 .child(div().font_semibold().child("Properties"))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(properties.relative_path.clone()))
                 .child(tabs);
