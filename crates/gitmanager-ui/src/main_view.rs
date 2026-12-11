@@ -19,7 +19,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 
-fn install_background_server_startup() -> Result<(), String> {
+fn run_background_server_command(argument: &str) -> Result<(), String> {
     let app = std::env::current_exe()
         .map_err(|error| format!("Could not resolve the GitManager application path: {error}"))?;
     let parent = app.parent()
@@ -29,9 +29,9 @@ fn install_background_server_startup() -> Result<(), String> {
         return Err(format!("The background server binary is missing: {}", server.display()));
     }
     let output = std::process::Command::new(&server)
-        .arg("--install-user-service")
+        .arg(argument)
         .output()
-        .map_err(|error| format!("Could not start the service registration helper: {error}"))?;
+        .map_err(|error| format!("Could not run the server registration helper: {error}"))?;
     if output.status.success() {
         return Ok(());
     }
@@ -46,6 +46,14 @@ fn install_background_server_startup() -> Result<(), String> {
     } else {
         Err(detail)
     }
+}
+
+fn install_background_server_startup() -> Result<(), String> {
+    run_background_server_command("--install-user-service")
+}
+
+fn uninstall_background_server_startup() -> Result<(), String> {
+    run_background_server_command("--uninstall-user-service")
 }
 
 fn format_bytes_for_ui(bytes: u64) -> String {
@@ -1619,13 +1627,29 @@ impl MainView {
                     .on_change(cx.listener(|this, value, _, cx| this.update_preferences(cx, |preferences| preferences.show_dependency_repositories = *value))),
             )
             .child(
-                div().v_flex().gap_1().p_3().border_1().border_color(cx.theme().border)
-                    .child(div().font_medium().child("Scan roots"))
-                    .child(div().text_sm().child(if preferences.scan_roots.is_empty() {
-                        "No scan roots configured".to_string()
-                    } else {
-                        preferences.scan_roots.join("\n")
-                    })),
+                div().v_flex().gap_2().p_3().border_1().border_color(cx.theme().border)
+                    .child(div().font_medium().child("Background server"))
+                    .child(div().text_sm().text_color(cx.theme().muted_foreground)
+                        .child("Register the server to start at sign-in, or remove that registration. This does not stop the server in the current session."))
+                    .child(h_flex().gap_2()
+                        .child(Button::new("register-background-server")
+                            .label("Start at sign-in")
+                            .disabled(!connected || store.loading)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.run_action("Registering background server…", || {
+                                    install_background_server_startup()
+                                        .map(|_| "Background server registered for sign-in.".to_string())
+                                }, cx);
+                            })))
+                        .child(Button::new("unregister-background-server")
+                            .label("Remove registration")
+                            .disabled(!connected || store.loading)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.run_action("Removing background server registration…", || {
+                                    uninstall_background_server_startup()
+                                        .map(|_| "Background server sign-in registration removed.".to_string())
+                                }, cx);
+                            })))),
             )
             .child(div().font_medium().child("Security"))
             .child(
