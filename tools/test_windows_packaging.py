@@ -955,7 +955,7 @@ class BuildProgressReportingTests(unittest.TestCase):
     def test_gpui_binary_name_and_windows_icon_resource_linking(self):
         cargo = (ROOT / "crates" / "gitmanager-ui" / "Cargo.toml").read_text(encoding="utf-8")
         build_rs = (ROOT / "crates" / "gitmanager-ui" / "build.rs").read_text(encoding="utf-8")
-        self.assertIn('name = "gitmanager"\\npath = "src/main.rs"', cargo)
+        self.assertIn('name = "gitmanager"\npath = "src/main.rs"', cargo)
         self.assertIn('Command::new(compiler)', build_rs)
         self.assertIn('gitmanager.res', build_rs)
         self.assertIn('rustc-link-arg-bin=gitmanager=', build_rs)
