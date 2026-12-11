@@ -14,19 +14,72 @@ Build a local-first security engine that catches credentials and sensitive infor
 - No automatic credential verification against provider APIs. Any future online verification must be separate, opt-in, and disclose exactly what leaves the machine.
 - Public and private repositories receive the same credential scanning. Visibility never disables detection.
 
+## Process and IPC ownership
+
+`gitmanager.server.exe` is the single owner of GitManager's local data plane: repository operations, security policy decisions, scan records, findings, task state, and audit history.
+
+`gitmanager.security.server.exe` is **not a second server** and does not own a separate IPC endpoint or data store. It is an operation executable/worker launched and supervised by `gitmanager.server.exe`. It uses the existing server IPC lane and internal request contract. Its job is to execute security operations (scanner orchestration, parsing, detection, correlation, and bounded deep-audit work) and return structured results to `gitmanager.server`.
+
+Ownership rules:
+
+- `gitmanager.server` owns the IPC listener, authentication, authorization, request IDs, task IDs, durable state, findings database, policy storage, audit records, and all UI-facing responses.
+- `gitmanager.security.server` performs the requested operation and returns structured, versioned results. It does not independently publish findings to the UI, create a second TaskManager, or maintain a competing source of truth.
+- GPUI Main, Mini, CLI, and other clients communicate with `gitmanager.server` only. They never connect directly to the security operation executable.
+- The server validates worker output, persists it, associates it with the originating task/repository/candidate, and then publishes status and findings through the existing IPC lane.
+- Worker crashes, timeouts, malformed output, or protocol mismatch are server-managed task failures. They must not crash the main server or silently produce an allow decision.
+- The worker receives only the minimum data needed for its operation. It must not be given arbitrary command execution or permission to mutate Git refs/worktrees.
+
+Do not create another long-lived service, listener, socket, named pipe, or UI-facing API for the security worker. Keep the process boundary because it provides fault/resource isolation, not because it is a separate authority.
+
+## Commit Guard
+
+Commit Guard is enforced by `gitmanager.server` inside its existing Git operation path. The UI cannot decide whether a commit is safe.
+
+For a commit:
+
+1. The server resolves the exact Git index/tree that will be committed.
+2. It captures the candidate tree/index fingerprint and staged diff.
+3. It asks `gitmanager.security.server` to inspect that exact candidate.
+4. The worker returns structured findings and a recommendation; the server applies the configured policy.
+5. The server re-checks the index fingerprint immediately before creating the commit. If it changed, the result is invalid and the scan must be repeated.
+6. The server creates the commit only when policy permits it.
+
+The security worker is an analysis engine, not the final policy authority. The server owns the allow/warn/block decision and must bind it to the exact candidate and policy generation. Git hooks are useful extra coverage but can be bypassed and are not the enforcement boundary.
+
+## Push Guard — enabled by default
+
+When **Settings → Security → Protect Git Push** is enabled (default: on), GitManager must not allow a push to leave the machine until the outgoing commits have been checked. This applies to pushes initiated through GPUI, Mini, CLI, background operations, and any other GitManager push entry point. A client-side warning or hook alone is insufficient.
+
+The server resolves the exact outgoing commit set for the selected remote and ref update (the commits reachable from the local update that are not already reachable from the remote's advertised target). It scans those commits before invoking the network push. The scan result is bound to the remote/ref update and the outgoing commit-set fingerprint; if the branch, remote advertisement, or outgoing set changes, the result is invalidated and recalculated.
+
+### Fast path
+
+A push containing exactly one outgoing commit with at most 100 combined line additions and deletions uses the fast diagnostic path. The count is:
+
+`additions + deletions`
+
+This is a combined threshold, not 100 additions plus another 100 deletions. The fast path still checks the outgoing commit's changed content for secrets and applies mandatory rules. “Small” must never mean “skip security checks”.
+
+### Deep path
+
+Use the deeper, more comprehensive diagnostic path if **either** condition is true:
+
+- The push contains more than one outgoing commit; **or**
+- The single outgoing commit has more than 100 combined additions and deletions.
+
+The deep path can include broader content/context analysis and cross-file correlation. It must remain bounded, cancellable, and report partial results honestly. A push stays queued locally while the required check runs; GitManager must not start the network push until the server has an allow decision for that exact outgoing set.
+
+### Push failure and override behavior
+
+- A block finding prevents the push. The server returns the finding IDs and safe remediation details.
+- Scanner unavailable, timeout, crash, malformed output, or incomplete mandatory checks must not be treated as clean. Default behavior is to stop the push and report the reason.
+- If the user explicitly disables Protect Git Push in Settings → Security, GitManager may permit pushes without this gate, but must show the security state clearly and record the setting change in local audit history. The setting must not be silently changed by repository configuration.
+- Any emergency one-time override must be explicit, scoped to one push, require a reason, and be recorded by `gitmanager.server`. It must not silently disable protection globally.
+- A scan result for one remote/ref update must never authorize a different push.
+
+GitManager cannot intercept a push performed outside GitManager (for example, a separately opened Git executable or another application) unless an optional Git hook is installed. The default guarantee applies to GitManager-owned push paths. Settings should explain this boundary accurately.
+
 ## Three scan modes
-
-### Commit Guard
-
-Run synchronously against the exact Git index that will be committed:
-1. Acquire the existing per-repository operation lock.
-2. Capture the index tree OID and staged diff.
-3. Scan staged additions, filenames, commit message, author metadata, and supported binary content.
-4. Re-check the index tree OID immediately before commit. Abort if it changed.
-5. Return allow, warn, or block with structured findings and policy version.
-6. Create the commit only if the scanned index still matches and policy permits it.
-
-Enforcement belongs inside the server-side commit operation, not just the GPUI button. Git hooks are useful extra coverage but can be bypassed and are not the security boundary.
 
 ### Repository Audit
 
@@ -52,6 +105,7 @@ Use the existing server-owned watcher to debounce filesystem and index events, p
 4. Context rules for password/token/secret assignments, connection strings, dotenv files, cloud configuration, and CI files.
 5. Personal/private data rules: email, phone, payment-card patterns with checksum validation, configured national identifiers, internal hostnames/IP ranges, and user-defined sensitive terms. These normally warn unless stronger context exists.
 6. Repository policy: forbidden paths, file types, oversized artifacts, and custom rules.
+7. Fragmented and reconstructed values: bounded checks for secrets split across lines/files, concatenated constants, encoded forms (Base64, hex, URL encoding), nested JSON/YAML/TOML, connection strings, and related configuration values. Correlation must be bounded by candidate count, depth, expansion, bytes, and time.
 
 Do not claim a credential is live based on its shape. Active verification is a separate opt-in capability and must not run during normal local scanning.
 
@@ -75,16 +129,33 @@ Suppressions must be narrow (rule + path + fingerprint or bounded context), incl
 | Existing unchanged baseline finding | Report, do not newly block |
 | New finding in a private repository | Same decision as public |
 
-Never silently rewrite source code. Show safe redacted evidence and let the user edit staged content explicitly. Overrides must be deliberate, scoped to the current finding/commit, and recorded locally.
+Never silently rewrite source code. Show safe redacted evidence and let the user edit staged content explicitly. Overrides must be deliberate, scoped to the current finding/commit/push, and recorded locally.
+
+## Settings → Security
+
+Expose the security controls in one dedicated settings page:
+
+- **Security engine:** enabled by default; shows worker availability/version and last successful operation.
+- **Protect Git Commit:** enabled by default; mandatory staged-candidate scan before GitManager creates a commit.
+- **Protect Git Push:** enabled by default; mandatory outgoing-commit scan before GitManager starts a network push.
+- **Push deep-scan threshold:** fixed safe default of more than one outgoing commit OR more than 100 combined additions/deletions. Advanced configuration may make this stricter; it must not silently weaken the default.
+- **Repository Audit:** manual full audit and optional schedule.
+- **Background deep scan:** enable/disable Betterleaks-style low-priority work, with visible resource limits and pause/resume.
+- **Exceptions:** narrow, expiring, auditable finding exceptions.
+- **Diagnostics:** worker status, scan queue, last errors, resource use, and redacted logs.
+
+Disabling the engine or a protection gate requires a clear warning and an audit event. Repository-controlled config must never turn protection off.
 
 ## Performance and hostile-input safety
 
-- Scan staged deltas first; cache by Git object ID plus scanner/rule version.
+- Scan staged/outgoing deltas first; cache by Git object ID plus scanner/rule version and policy generation.
+- Bind push cache entries to the outgoing commit-set fingerprint and remote/ref update.
 - Bound worker count, file size, archive depth/expanded size, timeouts, and cancellation.
 - Never execute repository scripts, hooks, build systems, or package managers during an audit.
 - Treat archives and binary parsers as hostile input; isolate complex parsers where possible.
-- Report skipped scopes. A partial, cancelled, timed-out, or failed scan must never be shown as clean.
-- Keep local audit events for scan start/end, policy changes, overrides, and commit decisions without storing secrets.
+- Report skipped scopes. A partial, cancelled, timed-out, or failed mandatory scan must never be shown as clean.
+- Keep local audit events for scan start/end, policy changes, overrides, and commit/push decisions without storing secrets.
+- Betterleaks/deep background worker target: under 50 MB resident memory. Enforce this at the OS process boundary (Windows Job Object memory limit, and equivalent OS controls where available), rather than relying on estimates. Use one low-priority worker, bounded batches/buffers, and pause or terminate safely when the budget is exceeded.
 
 ## UI
 
@@ -92,9 +163,13 @@ Never silently rewrite source code. Show safe redacted evidence and let the user
 
 Summary counts for Blocked, Needs review, Informational, and Last audit. Filters for repository, severity, category, scan scope, and new/existing. Each finding shows path, line, commit, rule, confidence, safe redacted excerpt, why it matched, and remediation. Actions include open file, stage/unstage path, mark reviewed, add narrow suppression, and targeted rescan. Show audit history and skipped-scope disclosures.
 
+### Settings → Security
+
+Show the engine state, Commit Guard, Push Guard, thresholds, background scan resource limits, exceptions, and recent security decisions. Clearly distinguish “security worker unavailable” from “no findings”. Push blocks must link to the exact outgoing commits and findings.
+
 ### Mini
 
-Only surface actionable high-priority events, such as a blocked commit or new critical finding. Deep-link to the exact finding in Main. Never place secret snippets in notification text.
+Only surface actionable high-priority events, such as a blocked commit/push or new critical finding. Deep-link to the exact finding in Main. Never place secret snippets in notification text.
 
 ### Terminal-aware placement
 
@@ -102,20 +177,28 @@ Use Windows UI Automation caret bounds when the terminal exposes them; otherwise
 
 ## Implementation order
 
-1. Define serializable finding, scan request/result, policy, and commit-decision contracts in gitmanager-core.
-2. Add deterministic staged-diff and working-tree detectors behind the existing scan-engine feature.
-3. Expose authenticated IPC commands through crash_helper; server owns repository locking and index consistency.
-4. Gate the existing server-side commit operation. Test that changed indexes invalidate scans and client bypass cannot evade blocks.
-5. Add protected local persistence and narrow suppressions.
-6. Add full-history and repository-configuration audits with resource limits.
-7. Add Main Issues UI and Mini notifications.
-8. Consider optional maintained scanner adapters only after pinning versions, verifying checksums/signatures, reviewing licenses, and ensuring they cannot replace the server-side gate.
+1. Define serializable scan request/result, finding, policy, and commit/push-decision contracts in gitmanager-core.
+2. Add the supervised `gitmanager.security.server` operation executable under `gitmanager.server`; reuse the existing IPC lane and server-owned TaskManager/data persistence.
+3. Gate the existing server-side commit operation. Test that changed indexes invalidate scans and client bypass cannot evade blocks.
+4. Add Push Guard to every GitManager push entry point. Resolve outgoing commits, implement the one-commit/100-line fast path and the multi-commit/over-100-line deep path, and block before network transmission until allowed.
+5. Add deterministic staged/outgoing-diff detectors and pinned scanner adapters behind the worker contract.
+6. Add protected local persistence and narrow suppressions in `gitmanager.server`.
+7. Add full-history and repository-configuration audits with resource limits.
+8. Add Settings → Security, Main Issues UI, and Mini notifications using data returned by `gitmanager.server`.
+9. Add deep background scanning with OS-enforced memory limits, pause/resume, cancellation, and crash recovery.
+10. Fuzz parser/protocol boundaries and test bypasses, race conditions, push ref changes, resource ceilings, and worker restarts.
 
 ## Acceptance criteria
 
 - A known test credential staged for commit blocks before a commit object/ref is created.
 - The same credential is detected in a private repository.
 - An index change between scan and commit aborts the commit.
+- With default settings, every GitManager push path checks the exact outgoing commit set before network transmission.
+- A single outgoing commit with at most 100 combined additions/deletions uses the fast path but still receives mandatory secret checks.
+- More than one outgoing commit OR more than 100 combined additions/deletions uses the deep path.
+- A changed remote/ref update or outgoing commit set invalidates the cached push decision.
+- A block, timeout, unavailable worker, malformed result, or incomplete mandatory scan prevents the push by default.
+- Disabling Push Guard requires an explicit Settings action and creates a durable audit event.
 - Raw secrets never appear in logs, normal database records, notification text, or crash reports.
 - Partial scans are never reported as clean.
 - History scanning reports exposure without rewriting commits.
