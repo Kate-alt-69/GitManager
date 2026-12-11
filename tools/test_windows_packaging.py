@@ -952,5 +952,23 @@ class BuildProgressReportingTests(unittest.TestCase):
                     BUILD._download_response_to_file(response, destination)
 
 
+    def test_gpui_binary_name_and_windows_icon_resource_linking(self):
+        cargo = (ROOT / "crates" / "gitmanager-ui" / "Cargo.toml").read_text(encoding="utf-8")
+        build_rs = (ROOT / "crates" / "gitmanager-ui" / "build.rs").read_text(encoding="utf-8")
+        self.assertIn('name = "gitmanager"\\npath = "src/main.rs"', cargo)
+        self.assertIn('Command::new(compiler)', build_rs)
+        self.assertIn('gitmanager.res', build_rs)
+        self.assertIn('rustc-link-arg-bin=gitmanager=', build_rs)
+        self.assertNotIn('rustc-link-arg-bin=gitmanager-ui=', build_rs)
+        self.assertNotIn('/WIN32ICON:', build_rs)
+
+    def test_first_run_registers_a_per_user_background_server_on_supported_platforms(self):
+        registration = (ROOT / "crates" / "git-manager-server" / "src" / "service_registration.rs").read_text(encoding="utf-8")
+        ui = (ROOT / "crates" / "gitmanager-ui" / "src" / "main_view.rs").read_text(encoding="utf-8")
+        for marker in ("schtasks.exe", "systemctl", "launchctl", "LaunchAgents", "systemd"):
+            self.assertIn(marker, registration)
+        self.assertIn("--install-user-service", ui)
+        self.assertIn("first_run_complete = true", ui)
+
 if __name__ == "__main__":
     unittest.main()
