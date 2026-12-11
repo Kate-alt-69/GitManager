@@ -82,6 +82,9 @@ impl MiniSurface {
             commit_history: None,
             history_repo_path: None,
             expanded_history_commit: None,
+            expanded_history_details: None,
+            history_details_loading: false,
+            history_details_error: None,
             properties_tab: PropertiesTab::General,
         }
     }
@@ -275,7 +278,7 @@ impl Render for MiniSurface {
                 timeline = timeline.child(div().text_sm().text_color(cx.theme().muted_foreground)
                     .child("No commits changing this item were found in the current branch history."));
             } else {
-                for commit in commits.iter().rev() {
+                for (index, commit) in commits.iter().rev().enumerate() {
                     let oid = commit.oid.clone();
                     let expanded = self.expanded_history_commit.as_deref() == Some(oid.as_str());
                     let short_oid = oid.chars().take(10).collect::<String>();
@@ -283,7 +286,7 @@ impl Render for MiniSurface {
                         .map(|value| value.format("%Y-%m-%d %H:%M").to_string())
                         .unwrap_or_else(|| commit.timestamp.to_string());
                     let mut row = v_flex().gap_1().p_3().border_1().border_color(cx.theme().border)
-                        .child(Button::new(("history-commit", short_oid.clone()))
+                        .child(Button::new(("history-commit", index as u64))
                             .label(format!("{}  ·  {}", date, commit.summary))
                             .selected(expanded)
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -317,7 +320,7 @@ impl Render for MiniSurface {
                         } else {
                             row = row.child(div().text_sm().child(format!("Changed by {author}")));
                         }
-                        row = row.child(Button::new(("history-view-full", short_oid))
+                        row = row.child(Button::new(("history-view-full", index as u64))
                                 .label("View full commit")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_commit_in_main(repo_path.clone(), full_oid.clone(), cx);
