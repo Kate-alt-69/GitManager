@@ -1,5 +1,6 @@
 use crate::main_view::MainView;
 use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
+use gitmanager_core::models::CommitDetails;
 use gitmanager_core::repository_properties::{HistoryPoint, RepositoryItemProperties, RenameEvent};
 use chrono::{Local, TimeZone};
 use gpui_component::scroll::ScrollableElement;
@@ -23,6 +24,9 @@ pub struct MiniSurface {
     commit_history: Option<Vec<HistoryPoint>>,
     history_repo_path: Option<String>,
     expanded_history_commit: Option<String>,
+    expanded_history_details: Option<CommitDetails>,
+    history_details_loading: bool,
+    history_details_error: Option<String>,
     properties_tab: PropertiesTab,
 }
 
@@ -38,6 +42,9 @@ impl MiniSurface {
             commit_history: None,
             history_repo_path: None,
             expanded_history_commit: None,
+            expanded_history_details: None,
+            history_details_loading: false,
+            history_details_error: None,
             properties_tab: PropertiesTab::General,
         };
         if workspace.read(cx).snapshot.is_none() {
@@ -91,8 +98,43 @@ impl MiniSurface {
             commit_history: Some(commits),
             history_repo_path: Some(repo_path),
             expanded_history_commit: None,
+            expanded_history_details: None,
+            history_details_loading: false,
+            history_details_error: None,
             properties_tab: PropertiesTab::History,
         }
+    }
+
+    fn load_history_commit_details(&mut self, oid: String, cx: &mut Context<Self>) {
+        let Some(repo_path) = self.history_repo_path.clone() else {
+            self.history_details_error = Some("Repository path is unavailable.".to_string());
+            self.history_details_loading = false;
+            cx.notify();
+            return;
+        };
+        self.history_details_loading = true;
+        self.history_details_error = None;
+        self.expanded_history_details = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                GitManagerServer::commit_details(repo_path, oid.clone())
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.expanded_history_commit.as_deref() != Some(oid.as_str()) {
+                    return;
+                }
+                this.history_details_loading = false;
+                match result {
+                    Ok(details) => {
+                        this.expanded_history_details = Some(details);
+                        this.history_details_error = None;
+                    }
+                    Err(error) => this.history_details_error = Some(error),
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     fn open_commit_history(&self, cx: &mut Context<Self>) {
@@ -244,15 +286,34 @@ impl Render for MiniSurface {
                                 this.expanded_history_commit = if this.expanded_history_commit.as_deref() == Some(oid.as_str()) {
                                     None
                                 } else { Some(oid.clone()) };
+                                this.expanded_history_details = None;
+                                this.history_details_error = None;
+                                if let Some(selected_oid) = this.expanded_history_commit.clone() {
+                                    this.load_history_commit_details(selected_oid, cx);
+                                } else {
+                                    this.history_details_loading = false;
+                                }
                                 cx.notify();
                             })));
                     if expanded {
                         let author = commit.author.clone();
                         let full_oid = commit.oid.clone();
                         let repo_path = self.history_repo_path.clone().unwrap_or_default();
-                        row = row.child(div().text_sm().child(format!("Changed by {author}")))
-                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(commit.oid.clone()))
-                            .child(Button::new(("history-view-full", short_oid))
+                        row = row.child(div().text_xs().text_color(cx.theme().muted_foreground).child(commit.oid.clone()));
+                        if self.history_details_loading {
+                            row = row.child(div().text_sm().text_color(cx.theme().muted_foreground).child("Loading commit details…"));
+                        } else if let Some(error) = &self.history_details_error {
+                            row = row.child(div().text_sm().text_color(cx.theme().danger).child(error.clone()));
+                        } else if let Some(details) = &self.expanded_history_details {
+                            row = row.child(div().text_sm().child(format!("Changed by {} <{}>", details.author_name, details.author_email)))
+                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!("Authored {}", details.authored_at)))
+                                .child(div().text_sm().child(details.message.clone()))
+                                .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                                    .child(format!("{} files changed · +{} · -{}", details.files_changed, details.insertions, details.deletions)));
+                        } else {
+                            row = row.child(div().text_sm().child(format!("Changed by {author}")));
+                        }
+                        row = row.child(Button::new(("history-view-full", short_oid))
                                 .label("View full commit")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_commit_in_main(repo_path.clone(), full_oid.clone(), cx);
