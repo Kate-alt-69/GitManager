@@ -1191,19 +1191,40 @@ impl MainView {
             )
             .child(div().font_medium().child("Security"))
             .child(
-                Switch::new("protect-git-push")
-                    .label("Protect Git Push")
-                    .checked(preferences.protect_git_push)
-                    .disabled(!Self::security_worker_available())
-                    .on_change(cx.listener(|this, value, _, cx| this.update_preferences(cx, |preferences| preferences.protect_git_push = *value))),
+                div()
+                    .v_flex()
+                    .gap_2()
+                    .p_3()
+                    .bg(rgb(0xe7ebf0))
+                    .border_1()
+                    .border_color(rgb(0xd3dae3))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(div().font_medium().text_color(rgb(0x667384)).child("Protect Git Push"))
+                                    .child(div().text_sm().text_color(rgb(0x778494)).child("Scan outgoing commits before GitManager starts a push.")),
+                            )
+                            .child(
+                                Switch::new("protect-git-push")
+                                    .checked(preferences.protect_git_push)
+                                    .disabled(!Self::security_worker_available())
+                                    .on_change(cx.listener(|this, value, _, cx| this.update_preferences(cx, |preferences| preferences.protect_git_push = *value))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x778494))
+                            .child("Disabled · gitmanager.server has not confirmed that its security worker is healthy."),
+                    ),
             )
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
-                if Self::security_worker_available() {
-                    "Outgoing commits are checked by gitmanager.server before a GitManager push starts."
-                } else {
-                    "Unavailable: gitmanager.server has not confirmed a healthy security worker. Security controls stay disabled until it reports ready."
-                }
-            ))
             .child(div().font_medium().child("Troubleshoot"))
             .child(
                 div()
