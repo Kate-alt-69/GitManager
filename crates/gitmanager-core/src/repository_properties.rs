@@ -155,12 +155,13 @@ fn filesystem_size(path: &Path, is_directory: bool) -> Result<(u64, Option<i64>)
         if count > MAX_FOLDER_FILES {
             return Err(format!("Folder properties are limited to {MAX_FOLDER_FILES} entries per request."));
         }
+        let metadata = fs::symlink_metadata(item.path())
+            .map_err(|error| format!("Could not inspect {}: {error}", item.path().display()))?;
         if item.file_type().is_file() {
-            let metadata = item.metadata().map_err(|error| format!("Could not inspect {}: {error}", item.path().display()))?;
             total = total.saturating_add(metadata.len());
-            if let Some(timestamp) = modified_unix(metadata.modified().ok()) {
-                latest = Some(latest.map_or(timestamp, |current: i64| current.max(timestamp)));
-            }
+        }
+        if let Some(timestamp) = modified_unix(metadata.modified().ok()) {
+            latest = Some(latest.map_or(timestamp, |current: i64| current.max(timestamp)));
         }
     }
     Ok((total, latest))
