@@ -45,7 +45,8 @@ The size options are mutually exclusive. Dimensions are validated before the GPU
 - `set-size` maps to a resizable GPUI window with a 240x160 minimum.
 - The pinned GPUI API exposes resizability but does not expose a separate maximize switch. When `--able-to-maximise=false` is used, GitManager currently disables resizing too. This is deliberately conservative rather than claiming independent maximize control that the backend cannot provide.
 - `center-screen` centers the window on the active display.
-- `middle-of-main` is accepted as the default placement intent, but a standalone process does not yet receive the main window's native handle/bounds. Until parent-window handoff is implemented, standalone launches center on the active display and print a diagnostic. The in-process Properties popup still uses its existing GPUI placement; parent-relative positioning is not wired yet.
+- `middle-of-main` is the default. On Windows, GitManager Main publishes the native title `GitManager`; the standalone Mini locates that window with `FindWindowW`/`GetWindowRect` and centers itself over its bounds. If Main is not open or cannot be located, Mini falls back to the active display center and prints a diagnostic.
+- On Linux and macOS, `middle-of-main` currently falls back to active-display centering. Native parent-window discovery is only implemented for Windows at this point.
 
 ## Target and panel registration
 
