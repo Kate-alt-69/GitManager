@@ -4,11 +4,16 @@
 //! installed for the current account only and uses the platform's native login
 //! manager: Task Scheduler, systemd --user, or a macOS LaunchAgent.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(windows)]
 const WINDOWS_TASK_NAME: &str = "GitManager Core Server";
+#[cfg(target_os = "linux")]
 const LINUX_UNIT_NAME: &str = "gitmanager-server.service";
+#[cfg(target_os = "macos")]
 const MACOS_LABEL: &str = "com.kastrick.gitmanager.server";
 
 pub fn install_user_service(executable: &Path) -> Result<(), String> {
