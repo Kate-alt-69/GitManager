@@ -214,6 +214,16 @@ impl GitManagerServer {
         decode(crash_helper::service_get_repository_changes(repo_path)?, "repository changes")
     }
 
+    pub fn repository_files(
+        repo_path: String,
+        relative_path: String,
+    ) -> Result<Vec<gitmanager_core::models::RepositoryFileEntry>, String> {
+        decode(
+            crash_helper::load_service_repository_files(repo_path, Some(relative_path), "local".to_string(), None)?,
+            "repository directory",
+        )
+    }
+
     pub fn repository_item_properties(
         repo_path: String,
         relative_path: String,
