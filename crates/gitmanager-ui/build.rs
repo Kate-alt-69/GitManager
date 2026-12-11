@@ -27,7 +27,7 @@ fn main() {
     // LINK.EXE does not accept /WIN32ICON. Compile the ICO and manifest as
     // standard Win32 resources, then pass the resulting .res to the linker.
     let rc_source = format!(
-        "1 24 \"{}\"\nIDI_ICON1 ICON \"{}\"\n",
+        "#define IDI_ICON1 101\\n1 24 \"{}\"\nIDI_ICON1 ICON \"{}\"\n",
         escape_rc_path(&manifest),
         escape_rc_path(&icon),
     );
