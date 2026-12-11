@@ -93,6 +93,13 @@ impl MainView {
         let observer = cx.observe(&workspace, |this, store, cx| {
             if let Some(snapshot) = store.read(cx).snapshot.as_ref() {
                 this.theme_dark = snapshot.preferences.theme_mode == "dark";
+                if this.selected_repo_id.is_none() {
+                    if let Some(path) = this.loaded_repo_path.as_deref() {
+                        this.selected_repo_id = snapshot.repositories.repositories.iter()
+                            .find(|repository| repository.path == path)
+                            .map(|repository| repository.id.clone());
+                    }
+                }
             }
             if this.loaded_repo_path.is_none() {
                 if let Some(path) = this.workspace.read(cx).snapshot.as_ref()
@@ -265,11 +272,17 @@ impl MainView {
         self.browser_loading = true;
         self.browser_error = None;
         cx.notify();
+        let requested_repo_path = repo_path.clone();
+        let requested_relative_path = relative_path.clone();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
                 GitManagerServer::repository_files(repo_path, relative_path)
             }).await;
             let _ = this.update(cx, |this, cx| {
+                if this.loaded_repo_path.as_deref() != Some(requested_repo_path.as_str())
+                    || this.browser_path != requested_relative_path {
+                    return;
+                }
                 this.browser_loading = false;
                 match result {
                     Ok(entries) => {
@@ -305,11 +318,15 @@ impl MainView {
         self.pull_preview = None;
         cx.notify();
 
+        let requested_repo_path = repo_path.clone();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
                 GitManagerServer::repository_changes(repo_path)
             }).await;
             let _ = this.update(cx, |this, cx| {
+                if this.loaded_repo_path.as_deref() != Some(requested_repo_path.as_str()) {
+                    return;
+                }
                 this.repo_changes_loading = false;
                 match result {
                     Ok(changes) => {
