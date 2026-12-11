@@ -138,8 +138,24 @@ impl MainView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let observer = cx.observe(&workspace, |this, store, cx| {
-            if let Some(snapshot) = store.read(cx).snapshot.as_ref() {
-                let theme_dark = snapshot.preferences.theme_mode == "dark";
+            let (theme_dark, matching_repo_id) = {
+                let snapshot = store.read(cx).snapshot.as_ref();
+                (
+                    snapshot.map(|snapshot| snapshot.preferences.theme_mode == "dark"),
+                    if this.selected_repo_id.is_none() {
+                        this.loaded_repo_path.as_deref().and_then(|path| {
+                            snapshot.and_then(|snapshot| {
+                                snapshot.repositories.repositories.iter()
+                                    .find(|repository| repository.path == path)
+                                    .map(|repository| repository.id.clone())
+                            })
+                        })
+                    } else {
+                        None
+                    },
+                )
+            };
+            if let Some(theme_dark) = theme_dark {
                 if this.theme_dark != theme_dark {
                     this.theme_dark = theme_dark;
                     Theme::change(
@@ -148,13 +164,9 @@ impl MainView {
                         cx,
                     );
                 }
-                if this.selected_repo_id.is_none() {
-                    if let Some(path) = this.loaded_repo_path.as_deref() {
-                        this.selected_repo_id = snapshot.repositories.repositories.iter()
-                            .find(|repository| repository.path == path)
-                            .map(|repository| repository.id.clone());
-                    }
-                }
+            }
+            if this.selected_repo_id.is_none() {
+                this.selected_repo_id = matching_repo_id;
             }
             if this.loaded_repo_path.is_none() {
                 if let Some(path) = this.workspace.read(cx).snapshot.as_ref()
@@ -1049,7 +1061,7 @@ impl MainView {
                         .v_flex()
                         .gap_1()
                         .p_2()
-                        .bg(cx.theme().surface)
+                        .bg(cx.theme().colors.surface)
                         .border_1()
                         .border_color(if selected { rgb(0x4f83b8) } else if self.theme_dark { rgb(0x424b58) } else { rgb(0xd8dee8) })
                         .child(
@@ -1099,7 +1111,7 @@ impl MainView {
                         .v_flex()
                         .gap_2()
                         .p_3()
-                        .bg(cx.theme().surface)
+                        .bg(cx.theme().colors.surface)
                         .border_1()
                         .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xe0e5ec) })
                         .child(div().h_3().w_32().bg(cx.theme().muted))
@@ -1230,7 +1242,7 @@ impl MainView {
                             .flex_1()
                             .min_w_0()
                             .p_4()
-                            .bg(cx.theme().surface)
+                            .bg(cx.theme().colors.surface)
                             .border_1()
                             .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xd9e0e8) })
                             .child(detail_view),
@@ -1470,7 +1482,7 @@ impl MainView {
             .v_flex()
             .gap_4()
             .p_6()
-            .bg(cx.theme().surface)
+            .bg(cx.theme().colors.surface)
             .border_1()
             .border_color(cx.theme().border)
             .child(div().text_xl().font_semibold().child("Set up GitManager"))
@@ -1554,7 +1566,7 @@ impl MainView {
         }
 
         if let Some(error) = &self.setup_error {
-            panel = panel.child(div().text_sm().text_color(cx.theme().destructive).child(error.clone()));
+            panel = panel.child(div().text_sm().text_color(cx.theme().colors.destructive).child(error.clone()));
         }
         if store.loading {
             panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground)
@@ -1654,7 +1666,7 @@ impl MainView {
             .child(div().font_medium().child("Security"))
             .child(
                 div().v_flex().gap_2().p_3()
-                    .bg(cx.theme().surface)
+                    .bg(cx.theme().colors.surface)
                     .border_1().border_color(if theme_dark { rgb(0x424b58) } else { rgb(0xd3dae3) })
                     .child(
                         h_flex().items_center().justify_between()
@@ -1778,7 +1790,7 @@ impl Render for MainView {
                 .v_flex()
                 .gap_2()
                 .p_3()
-                .bg(cx.theme().surface)
+                .bg(cx.theme().colors.surface)
                 .border_1()
                 .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xcbd5e1) })
                 .child(div().font_semibold().child("Notifications"));
@@ -1839,7 +1851,7 @@ impl Render for MainView {
             .items_stretch()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(navigation.bg(cx.theme().surface))
+            .child(navigation.bg(cx.theme().colors.surface))
             .child(content.bg(cx.theme().background))
     }
 }
