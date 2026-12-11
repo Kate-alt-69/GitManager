@@ -205,7 +205,9 @@ impl Render for MiniSurface {
                 panel = panel.child(property_row("First recorded", &date(Some(commit.timestamp))));
             }
             panel = panel.child(div().font_medium().child("History"))
-                .child(property_row("Renamed", if properties.rename_events.is_empty() { "No rename detected" } else { "Rename detected" }))
+                .child(property_row("Rename events", if properties.rename_events.is_empty() { "None detected" } else { "Detected in Git history" }))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                    .child("Git detects file renames by content similarity. Folder moves are inferred from renamed files inside the folder."))
                 .child(Button::new("properties-rename-history").label("Open rename history")
                     .on_click(cx.listener(|this, _, _, cx| this.open_rename_history(cx))));
             if properties.history_truncated {
