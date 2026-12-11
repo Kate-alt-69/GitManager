@@ -1,5 +1,5 @@
-use gitmanager_ui::{main_view::MainView, mini::MiniSurface, mini_config::{MiniLaunchConfig, MiniSize}, server::{WorkspaceHandle, WorkspaceStore}};
-use gpui_kit::component::Root;
+use gitmanager_ui::{main_view::MainView, mini::MiniSurface, mini_config::{MiniLaunchConfig, MiniSize}, server::{GitManagerServer, WorkspaceHandle, WorkspaceStore}};
+use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::{AppContext as _, *};
 use std::ffi::OsString;
 use std::sync::{
@@ -88,6 +88,9 @@ fn main() {
         }
     };
     let mini_mode = mini_config.is_some();
+    let initial_theme_dark = GitManagerServer::load_workspace()
+        .map(|snapshot| snapshot.preferences.theme_mode == "dark")
+        .unwrap_or(false);
     let heartbeat_stop = Arc::new(AtomicBool::new(false));
     let thread_stop = heartbeat_stop.clone();
     let heartbeat_thread = std::thread::Builder::new()
@@ -104,6 +107,11 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            Theme::change(
+                if initial_theme_dark { ThemeMode::Dark } else { ThemeMode::Light },
+                None,
+                cx,
+            );
             let workspace = cx.new(|_| WorkspaceStore::default());
             cx.set_global(WorkspaceHandle(workspace));
 
