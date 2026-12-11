@@ -7,6 +7,7 @@ use gpui_kit::component::{
     h_flex, v_flex, StyledExt as _,
     ActiveTheme as _,
     button::Button,
+    Selectable as _,
     Root,
 };
 use gpui_kit::{AppContext as _, Styled as _, *};
