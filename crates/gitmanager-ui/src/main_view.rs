@@ -656,8 +656,8 @@ impl MainView {
                             app_id: Some("gitmanager-properties".into()),
                             ..Default::default()
                         };
-                        cx.open_window(options, |window, cx| {
-                            let view = cx.new(|cx| MiniSurface::new_properties(properties, properties_repo_path.clone(), cx));
+                        cx.open_window(options, move |window, cx| {
+                            let view = cx.new(move |cx| MiniSurface::new_properties(properties, properties_repo_path, cx));
                             cx.new(|cx| Root::new(view, window, cx))
                         }).detach_and_log_err(cx);
                         this.repo_operation_status = None;
