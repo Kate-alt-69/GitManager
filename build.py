@@ -2848,7 +2848,6 @@ def build_local_store_package(
     store: str,
     target: BuildTarget,
     toolchain_arg: str,
-    has_cargo_tauri: bool,
     release: bool,
     already_compiled: bool = False,
 ) -> int:
@@ -2877,7 +2876,6 @@ def build_local_store_package(
                 project_root=project_root,
                 mode="build",
                 toolchain_arg=toolchain_arg,
-                has_cargo_tauri=has_cargo_tauri,
                 release=release,
                 bundle=True,
                 bundle_formats="deb",
@@ -2914,7 +2912,6 @@ def build_local_store_package(
                 project_root=project_root,
                 mode="build",
                 toolchain_arg=toolchain_arg,
-                has_cargo_tauri=has_cargo_tauri,
                 release=release,
                 bundle=False,
                 ui_backend="tauri",
@@ -3230,7 +3227,6 @@ def run_build_or_dev(
     project_root: Path,
     mode: str,
     toolchain_arg: str,
-    has_cargo_tauri: bool,
     release: bool,
     bundle: bool = False,
     bundle_formats: Optional[str] = None,
@@ -3458,8 +3454,6 @@ def main() -> int:
         "host/target variants), not unique crates; use the package-scoped dependency graph counts above."
     )
 
-    has_cargo_tauri = False
-
     if args.mode == "deps":
         log_ok("All dependency checks finished.")
         return 0
@@ -3505,7 +3499,6 @@ def main() -> int:
                     project_root=project_root,
                     mode="build",
                     toolchain_arg=toolchain_arg,
-                    has_cargo_tauri=has_cargo_tauri,
                     release=is_release,
                     bundle=False,
                     ui_backend=args.ui,
@@ -3532,7 +3525,6 @@ def main() -> int:
                         store=args.store_target,
                         target=target,
                         toolchain_arg=toolchain_arg,
-                        has_cargo_tauri=has_cargo_tauri,
                         release=is_release,
                         already_compiled=True,
                     )
@@ -3573,7 +3565,6 @@ def main() -> int:
                     project_root=project_root,
                     mode="build",
                     toolchain_arg=toolchain_arg,
-                    has_cargo_tauri=has_cargo_tauri,
                     release=is_release,
                     bundle=False,
                     ui_backend=args.ui,
@@ -3627,7 +3618,6 @@ def main() -> int:
                 project_root=project_root,
                 mode="build",
                 toolchain_arg=toolchain_arg,
-                has_cargo_tauri=has_cargo_tauri,
                 release=is_release,
                 bundle=False,
                 ui_backend=args.ui,
@@ -3652,7 +3642,6 @@ def main() -> int:
         project_root=project_root,
         mode=args.mode,
         toolchain_arg=toolchain_arg,
-        has_cargo_tauri=has_cargo_tauri,
         release=is_release,
         bundle=args.build_type == "installer",
         ui_backend=args.ui,
