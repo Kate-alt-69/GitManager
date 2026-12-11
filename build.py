@@ -2378,15 +2378,6 @@ def build_gitm_sidecar(
         log_err("Cargo completed but workspace binaries are missing or empty: " + ", ".join(missing))
         return 1
 
-    missing = [
-        str(source)
-        for source, _ in artifacts
-        if not source.is_file() or source.stat().st_size == 0
-    ]
-    if missing:
-        log_err("Cached Cargo outputs are missing or empty: " + ", ".join(missing))
-        return 1
-
     staged: List[Path] = []
     try:
         for source_path, filename in artifacts:
