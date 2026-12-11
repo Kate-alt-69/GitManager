@@ -7,6 +7,7 @@ use gpui_component::Disableable;
 use gpui_kit::component::{
     h_flex, v_flex, StyledExt as _,
     ActiveTheme as _,
+    Theme, ThemeMode,
     button::Button,
     Selectable as _,
     switch::Switch,
@@ -92,7 +93,15 @@ impl MainView {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let observer = cx.observe(&workspace, |this, store, cx| {
             if let Some(snapshot) = store.read(cx).snapshot.as_ref() {
-                this.theme_dark = snapshot.preferences.theme_mode == "dark";
+                let theme_dark = snapshot.preferences.theme_mode == "dark";
+                if this.theme_dark != theme_dark {
+                    this.theme_dark = theme_dark;
+                    Theme::change(
+                        if theme_dark { ThemeMode::Dark } else { ThemeMode::Light },
+                        None,
+                        cx,
+                    );
+                }
                 if this.selected_repo_id.is_none() {
                     if let Some(path) = this.loaded_repo_path.as_deref() {
                         this.selected_repo_id = snapshot.repositories.repositories.iter()
@@ -1163,7 +1172,7 @@ impl MainView {
                             .flex_1()
                             .min_w_0()
                             .p_4()
-                            .bg(rgb(0xffffff))
+                            .bg(cx.theme().surface)
                             .border_1()
                             .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xd9e0e8) })
                             .child(detail_view),
@@ -1348,6 +1357,11 @@ impl MainView {
                                 .checked(theme_dark)
                                 .on_change(cx.listener(|this, value, _, cx| {
                                     this.theme_dark = *value;
+                                    Theme::change(
+                                        if *value { ThemeMode::Dark } else { ThemeMode::Light },
+                                        None,
+                                        cx,
+                                    );
                                     let mode = if *value { "dark" } else { "light" }.to_string();
                                     this.update_preferences(cx, move |preferences| preferences.theme_mode = mode);
                                     cx.notify();
@@ -1510,7 +1524,7 @@ impl Render for MainView {
                 .v_flex()
                 .gap_2()
                 .p_3()
-                .bg(if self.theme_dark { rgb(0x252b33) } else { rgb(0xffffff) })
+                .bg(cx.theme().surface)
                 .border_1()
                 .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xcbd5e1) })
                 .child(div().font_semibold().child("Notifications"));
@@ -1569,9 +1583,9 @@ impl Render for MainView {
         h_flex()
             .size_full()
             .items_stretch()
-            .bg(if self.theme_dark { rgb(0x1d2229) } else { rgb(0xf3f5f8) })
-            .text_color(if self.theme_dark { rgb(0xe5e9ef) } else { rgb(0x202a36) })
-            .child(navigation.bg(if self.theme_dark { rgb(0x252b33) } else { rgb(0xeaf0f6) }))
-            .child(content.bg(if self.theme_dark { rgb(0x20262e) } else { rgb(0xf5f7fa) }))
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(navigation.bg(cx.theme().surface))
+            .child(content.bg(cx.theme().background))
     }
 }
