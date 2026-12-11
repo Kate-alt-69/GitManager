@@ -40,6 +40,9 @@ pub fn install_user_service(executable: &Path) -> Result<(), String> {
 pub fn uninstall_user_service() -> Result<(), String> {
     #[cfg(windows)]
     {
+        let _ = Command::new("schtasks.exe")
+            .args(["/End", "/TN", WINDOWS_TASK_NAME])
+            .output();
         let output = Command::new("schtasks.exe")
             .args(["/Delete", "/TN", WINDOWS_TASK_NAME, "/F"])
             .output()
@@ -52,16 +55,18 @@ pub fn uninstall_user_service() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         let path = linux_unit_path()?;
+        let _ = Command::new("systemctl")
+            .args(["--user", "disable", "--now", LINUX_UNIT_NAME])
+            .output();
         if path.exists() {
             std::fs::remove_file(&path)
                 .map_err(|error| format!("Could not remove {}: {error}", path.display()))?;
         }
         let reload = Command::new("systemctl").args(["--user", "daemon-reload"]).output()
-            .map_err(|error| format!("Could not run systemctl: {error}"))?;
+            .map_err(|error| format!("Could not run systemctl --user daemon-reload: {error}"))?;
         if !reload.status.success() {
             return Err(command_error("systemctl --user daemon-reload", &reload));
         }
-        let _ = Command::new("systemctl").args(["--user", "disable", LINUX_UNIT_NAME]).output();
         return Ok(());
     }
     #[cfg(target_os = "macos")]
