@@ -1,5 +1,6 @@
 use crate::main_view::MainView;
 use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
+use crate::mini_config::{MiniLaunchConfig, MiniTarget, MiniTargetType};
 use gitmanager_core::models::CommitDetails;
 use gitmanager_core::repository_properties::{HistoryPoint, RepositoryItemProperties, RenameEvent};
 use chrono::{Local, TimeZone};
@@ -28,6 +29,7 @@ pub struct MiniSurface {
     history_details_loading: bool,
     history_details_error: Option<String>,
     properties_tab: PropertiesTab,
+    startup_error: Option<String>,
 }
 
 impl MiniSurface {
@@ -46,6 +48,7 @@ impl MiniSurface {
             history_details_loading: false,
             history_details_error: None,
             properties_tab: PropertiesTab::General,
+            startup_error: None,
         };
         if workspace.read(cx).snapshot.is_none() {
             view.refresh(cx);
@@ -68,7 +71,68 @@ impl MiniSurface {
             history_details_loading: false,
             history_details_error: None,
             properties_tab: PropertiesTab::General,
+            startup_error: None,
         }
+    }
+
+    pub fn new_configured(config: MiniLaunchConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::new(window, cx);
+        match config.target {
+            MiniTarget::Path(path) => view.load_path_properties(path, config.target_type, cx),
+            MiniTarget::Repository(repository) => {
+                view.startup_error = Some(format!("Repository target '{repository}' is parsed, but no repository Mini panel is registered yet. The properties panel currently requires a local path target."));
+            }
+        }
+        view
+    }
+
+    fn load_path_properties(&mut self, target: std::path::PathBuf, target_type: Option<MiniTargetType>, cx: &mut Context<Self>) {
+        self.startup_error = Some(format!("Loading properties for {}…", target.display()));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                let target = std::fs::canonicalize(&target)
+                    .map_err(|error| format!("Could not open target path: {error}"))?;
+                let metadata = std::fs::metadata(&target)
+                    .map_err(|error| format!("Could not inspect target path: {error}"))?;
+                match target_type {
+                    Some(MiniTargetType::File) if !metadata.is_file() => return Err("The target-type is file, but the supplied path is not a file.".to_string()),
+                    Some(MiniTargetType::Folder) if !metadata.is_dir() => return Err("The target-type is folder, but the supplied path is not a folder.".to_string()),
+                    Some(MiniTargetType::Commit(_)) => return Err("A commit target is not supported by the properties panel. Use a repository commit panel once one is registered.".to_string()),
+                    Some(MiniTargetType::PullRequest(_)) => return Err("Pull-request targets are reserved for a future PR panel; no PR Mini panel is registered yet.".to_string()),
+                    Some(MiniTargetType::Other { kind, .. }) => return Err(format!("Target type '{kind}' is not supported by the properties panel.")),
+                    _ => {}
+                }
+                let snapshot = GitManagerServer::load_workspace()?;
+                let repository = snapshot.repositories.repositories.iter()
+                    .filter_map(|repository| {
+                        let root = std::fs::canonicalize(&repository.path).ok()?;
+                        let relative = target.strip_prefix(&root).ok()?;
+                        Some((root, relative.to_path_buf()))
+                    })
+                    .max_by_key(|(root, _)| root.components().count())
+                    .ok_or_else(|| "The target is not inside a repository indexed by GitManager. Open the repository in GitManager first, then retry.".to_string())?;
+                let relative_path = if repository.1.as_os_str().is_empty() {
+                    ".".to_string()
+                } else {
+                    repository.1.to_string_lossy().replace('\\\\', "/")
+                };
+                let repo_path = repository.0.to_string_lossy().into_owned();
+                let properties = GitManagerServer::repository_item_properties(repo_path.clone(), relative_path)?;
+                Ok((properties, repo_path))
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok((properties, repo_path)) => {
+                        this.properties = Some(properties);
+                        this.history_repo_path = Some(repo_path);
+                        this.startup_error = None;
+                    }
+                    Err(error) => this.startup_error = Some(error),
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     fn new_rename_history(events: Vec<RenameEvent>, cx: &mut Context<Self>) -> Self {
@@ -86,6 +150,7 @@ impl MiniSurface {
             history_details_loading: false,
             history_details_error: None,
             properties_tab: PropertiesTab::General,
+            startup_error: None,
         }
     }
 
@@ -108,6 +173,7 @@ impl MiniSurface {
             history_details_loading: false,
             history_details_error: None,
             properties_tab: PropertiesTab::History,
+            startup_error: None,
         }
     }
 
@@ -271,6 +337,15 @@ fn property_row(label: &str, value: &str) -> Div {
 impl Render for MiniSurface {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.workspace.read(cx).clone();
+        if self.properties.is_none() {
+            if let Some(error) = &self.startup_error {
+                let message = if error.starts_with("Loading properties") { "Loading properties…".to_string() } else { error.clone() };
+                return div().size_full().bg(cx.theme().background).text_color(cx.theme().foreground)
+                    .child(v_flex().size_full().justify_center().gap_2().p_4()
+                        .child(div().font_semibold().child("Mini · Properties"))
+                        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(message)));
+            }
+        }
         if let Some(commits) = &self.commit_history {
             let mut timeline = v_flex().size_full().overflow_y_scrollbar().gap_2().p_4()
                 .child(div().font_semibold().child("History"));
