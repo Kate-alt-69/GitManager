@@ -34,6 +34,9 @@ pub struct AppPreferences {
     pub cloud_node_address: String,
     pub in_app_notifications_enabled: bool,
     pub os_notifications_enabled: bool,
+    /// Server-enforced outgoing-push inspection. Defaults on; the UI may only
+    /// change this while the security worker is available.
+    pub protect_git_push: bool,
 }
 
 fn default_archive_root_string() -> String {
@@ -69,6 +72,7 @@ impl Default for AppPreferences {
             cloud_node_address: String::new(),
             in_app_notifications_enabled: true,
             os_notifications_enabled: true,
+            protect_git_push: true,
         }
     }
 }
