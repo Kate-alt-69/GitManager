@@ -37,6 +37,8 @@ pub struct AppPreferences {
     /// Server-enforced outgoing-push inspection. Defaults on; the UI may only
     /// change this while the security worker is available.
     pub protect_git_push: bool,
+    /// Appearance mode selected in the native GPUI application.
+    pub theme_mode: String,
 }
 
 fn default_archive_root_string() -> String {
@@ -73,6 +75,7 @@ impl Default for AppPreferences {
             in_app_notifications_enabled: true,
             os_notifications_enabled: true,
             protect_git_push: true,
+            theme_mode: "light".to_string(),
         }
     }
 }
