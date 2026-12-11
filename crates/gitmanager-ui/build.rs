@@ -69,7 +69,7 @@ fn build_windows_resources(icon: &[u8], manifest: &[u8]) -> Result<Vec<u8>, Stri
         let image_end = (image_offset as usize)
             .checked_add(bytes_in_resource as usize)
             .ok_or("ICO image range overflow")?;
-        if image_offset as usize < directory_end || image_end > icon.len() {
+        if (image_offset as usize) < directory_end || image_end > icon.len() {
             return Err(format!("icon.ico image {} points outside the file", index + 1));
         }
         let resource_id = (index + 1) as u16;
