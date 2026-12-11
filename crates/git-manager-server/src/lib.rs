@@ -15,6 +15,7 @@ pub mod archive {
 }
 
 pub mod process_utils;
+pub mod service_registration;
 pub mod archive_watcher;
 pub mod background_service;
 pub mod pull_request_monitor;
