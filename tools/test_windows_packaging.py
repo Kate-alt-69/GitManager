@@ -414,7 +414,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         publish = source.split("def publish_build_outputs(", 1)[1].split(
             '@tracked_work("Package local target")', 1
         )[0]
-        self.assertIn('choices=["gpui", "tauri"]', parser)
+        self.assertIn('choices=["gpui"]', parser)
+        self.assertNotIn('choices=["gpui", "tauri"]', parser)
         self.assertIn('default="gpui"', parser)
         self.assertIn('default="app"', parser)
         self.assertIn('sidecar_dir / f"gitmanager-ui-{target.triple}{suffix}"', publish)
