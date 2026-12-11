@@ -70,7 +70,6 @@ pub struct MainView {
     repository_filter: Entity<InputState>,
     commit_message: Entity<InputState>,
     loaded_repo_path: Option<String>,
-    browser_repo_path: Option<String>,
     browser_path: String,
     browser_entries: Vec<RepositoryFileEntry>,
     browser_loading: bool,
@@ -120,7 +119,6 @@ impl MainView {
             repository_filter,
             commit_message,
             loaded_repo_path: None,
-            browser_repo_path: None,
             browser_path: String::new(),
             browser_entries: Vec::new(),
             browser_loading: false,
@@ -225,7 +223,6 @@ impl MainView {
     }
 
     fn load_repository_files(&mut self, repo_path: String, relative_path: String, cx: &mut Context<Self>) {
-        self.browser_repo_path = Some(repo_path.clone());
         self.browser_path = relative_path.clone();
         self.browser_loading = true;
         self.browser_error = None;
