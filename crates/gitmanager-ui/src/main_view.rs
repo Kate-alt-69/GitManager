@@ -1,6 +1,6 @@
 use crate::mini::MiniSurface;
 use crash_helper::EnqueueTaskRequest;
-use gitmanager_core::models::{PullPreview, RepositoryCommitPreview, WorktreeChange};
+use gitmanager_core::models::{PullPreview, RepositoryCommitPreview, RepositoryFileEntry, WorktreeChange};
 use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::Disableable;
@@ -15,6 +15,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::{AppContext as _, Styled as _, *};
 use std::hash::{Hash, Hasher};
+
+fn format_bytes_for_ui(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit < UNITS.len() - 1 { value /= 1024.0; unit += 1; }
+    if unit == 0 { format!("{bytes} B") } else { format!("{value:.1} {}", UNITS[unit]) }
+}
 
 fn element_key(value: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -62,6 +70,11 @@ pub struct MainView {
     repository_filter: Entity<InputState>,
     commit_message: Entity<InputState>,
     loaded_repo_path: Option<String>,
+    browser_repo_path: Option<String>,
+    browser_path: String,
+    browser_entries: Vec<RepositoryFileEntry>,
+    browser_loading: bool,
+    browser_error: Option<String>,
     repo_changes: Vec<WorktreeChange>,
     repo_changes_loading: bool,
     repo_changes_error: Option<String>,
@@ -107,6 +120,11 @@ impl MainView {
             repository_filter,
             commit_message,
             loaded_repo_path: None,
+            browser_repo_path: None,
+            browser_path: String::new(),
+            browser_entries: Vec::new(),
+            browser_loading: false,
+            browser_error: None,
             repo_changes: Vec::new(),
             repo_changes_loading: false,
             repo_changes_error: None,
@@ -206,11 +224,40 @@ impl MainView {
         }, cx);
     }
 
+    fn load_repository_files(&mut self, repo_path: String, relative_path: String, cx: &mut Context<Self>) {
+        self.browser_repo_path = Some(repo_path.clone());
+        self.browser_path = relative_path.clone();
+        self.browser_loading = true;
+        self.browser_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                GitManagerServer::repository_files(repo_path, relative_path)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.browser_loading = false;
+                match result {
+                    Ok(entries) => {
+                        this.browser_entries = entries;
+                        this.browser_error = None;
+                    }
+                    Err(error) => this.browser_error = Some(error),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     fn load_repository_changes(&mut self, repo_path: String, cx: &mut Context<Self>) {
+        let repository_changed = self.loaded_repo_path.as_deref() != Some(repo_path.as_str());
+        if repository_changed {
+            self.browser_path.clear();
+            self.browser_entries.clear();
+            self.load_repository_files(repo_path.clone(), String::new(), cx);
+        }
         if self.loaded_repo_path.as_deref() == Some(repo_path.as_str()) && !self.repo_changes_loading {
             return;
         }
-        let repository_changed = self.loaded_repo_path.as_deref() != Some(repo_path.as_str());
         self.loaded_repo_path = Some(repo_path.clone());
         if repository_changed {
             self.repo_changes.clear();
@@ -704,6 +751,43 @@ impl MainView {
                 .child(format!("Showing 100 of {} changed files", self.repo_changes.len())));
         }
 
+        let mut browser_rows = v_flex().gap_2();
+        for entry in self.browser_entries.iter().take(200) {
+            let entry_path = entry.path.clone();
+            let mut browser_row = h_flex().items_center().gap_2().p_2()
+                .border_1().border_color(cx.theme().border)
+                .child(div().flex_1().min_w_0().text_sm().child(if entry.is_dir { format!("▸  {}", entry.name) } else { entry.name.clone() }))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(if entry.is_dir { "Folder".to_string() } else { format_bytes_for_ui(entry.size_bytes) }));
+            if entry.is_dir {
+                let open_repo = repo_path.clone();
+                let open_path = entry_path.clone();
+                browser_row = browser_row.child(Button::new(("open-folder", element_key(&entry_path))).label("Open")
+                    .on_click(cx.listener(move |this, _, _, cx| this.load_repository_files(open_repo.clone(), open_path.clone(), cx))));
+            }
+            let properties_repo = repo_path.clone();
+            let properties_path = entry_path.clone();
+            browser_row = browser_row.child(Button::new(("browser-properties", element_key(&entry_path))).label("Properties")
+                .on_click(cx.listener(move |this, _, _, cx| this.open_item_properties(properties_repo.clone(), properties_path.clone(), cx))));
+            browser_rows = browser_rows.child(browser_row);
+        }
+        if self.browser_loading {
+            browser_rows = browser_rows.child(div().text_sm().text_color(cx.theme().muted_foreground).child("Loading folder…"));
+        } else if let Some(error) = &self.browser_error {
+            browser_rows = browser_rows.child(div().text_sm().child(error.clone()));
+        } else if self.browser_entries.is_empty() {
+            browser_rows = browser_rows.child(div().text_sm().text_color(cx.theme().muted_foreground).child("This folder is empty."));
+        }
+        let browser_parent = self.browser_path.rsplit_once('/').map(|(parent, _)| parent.to_string()).unwrap_or_default();
+        let browser_up = repo_path.clone();
+        let browser_panel = v_flex().gap_2()
+            .child(h_flex().items_center().gap_2()
+                .child(div().font_medium().child("Files and folders"))
+                .child(div().flex_1())
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(if self.browser_path.is_empty() { "/".to_string() } else { format!("/{}", self.browser_path) }))
+                .child(Button::new("browser-up").label("Up").disabled(self.browser_path.is_empty())
+                    .on_click(cx.listener(move |this, _, _, cx| this.load_repository_files(browser_up.clone(), browser_parent.clone(), cx)))))
+            .child(browser_rows);
+
         let refresh_path = repo_path.clone();
         let preview_path = repo_path.clone();
         let commit_path = repo_path.clone();
@@ -725,6 +809,7 @@ impl MainView {
                     }))),
             )
             .child(rows)
+            .child(browser_panel)
             .child(div().font_medium().child("Commit"))
             .child(Input::new(&self.commit_message))
             .child(
