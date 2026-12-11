@@ -188,7 +188,9 @@ impl Render for MiniSurface {
                 .child(property_row("Git status", if properties.tracked { "Tracked" } else { "Untracked" }))
                 .child(property_row("Working-tree size", &format_bytes(properties.filesystem_size_bytes)))
                 .child(property_row("Git HEAD size", &format_optional_bytes(properties.git_head_size_bytes)))
-                .child(property_row("Historical unique blob size", &format_optional_bytes(properties.historical_unique_blob_bytes)));
+                .child(property_row("Historical unique blob size", &format_optional_bytes(properties.historical_unique_blob_bytes)))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                    .child("Git sizes are uncompressed blob bytes. Historical totals deduplicate identical object IDs; they are not .git packfile disk usage."));
             if let Some(oid) = &properties.lfs_object_oid {
                 let short_oid = oid.chars().take(16).collect::<String>();
                 panel = panel.child(property_row("LFS object", &format!("sha256:{short_oid}")))
