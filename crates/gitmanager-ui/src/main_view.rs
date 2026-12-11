@@ -154,11 +154,10 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self::new(window, cx);
-        if let Some(repository) = view.workspace.read(cx).snapshot.as_ref()
+        let selected_repo_id = view.workspace.read(cx).snapshot.as_ref()
             .and_then(|snapshot| snapshot.repositories.repositories.iter().find(|repository| repository.path == repo_path))
-        {
-            view.selected_repo_id = Some(repository.id.clone());
-        }
+            .map(|repository| repository.id.clone());
+        view.selected_repo_id = selected_repo_id;
         view.load_repository_changes(repo_path.clone(), cx);
         view.load_commit_details(repo_path, oid, cx);
         view
@@ -626,6 +625,7 @@ impl MainView {
     fn open_item_properties(&mut self, repo_path: String, relative_path: String, cx: &mut Context<Self>) {
         self.repo_operation_status = Some(format!("Loading properties for {relative_path}…"));
         cx.notify();
+        let properties_repo_path = repo_path.clone();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
                 GitManagerServer::repository_item_properties(repo_path, relative_path)
@@ -640,7 +640,7 @@ impl MainView {
                             ..Default::default()
                         };
                         cx.open_window(options, |window, cx| {
-                            let view = cx.new(|cx| MiniSurface::new_properties(properties, repo_path.clone(), cx));
+                            let view = cx.new(|cx| MiniSurface::new_properties(properties, properties_repo_path.clone(), cx));
                             cx.new(|cx| Root::new(view, window, cx))
                         }).detach_and_log_err(cx);
                         this.repo_operation_status = None;
