@@ -1255,36 +1255,25 @@ impl Render for MainView {
         let unread_count = store.snapshot.as_ref()
             .map(|snapshot| snapshot.notifications.iter().filter(|item| !item.read).count())
             .unwrap_or(0);
-        let top_bar = h_flex()
-            .items_center()
-            .justify_end()
-            .gap_2()
-            .child(
-                Button::new("main-notifications")
-                    .label(if unread_count > 0 {
-                        format!("Notifications · {unread_count}")
-                    } else {
-                        "Notifications".to_string()
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.notifications_open = !this.notifications_open;
-                        cx.notify();
-                    })),
-            );
+        let notification_button = Button::new("main-notifications")
+            .label(if unread_count > 0 {
+                format!("Notifications · {unread_count}")
+            } else {
+                "Notifications".to_string()
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.notifications_open = !this.notifications_open;
+                cx.notify();
+            }));
 
-        let mut content = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scrollbar()
-            .p_6()
-            .v_flex()
-            .gap_3()
-            .child(top_bar)
-            .child(content);
+        let mut top_bar = v_flex()
+            .items_end()
+            .gap_2()
+            .child(h_flex().w_full().justify_end().child(notification_button));
 
         if self.notifications_open {
             let mut notification_panel = div()
+                .w(px(380.))
                 .v_flex()
                 .gap_2()
                 .p_3()
@@ -1324,8 +1313,20 @@ impl Render for MainView {
             } else {
                 notification_panel = notification_panel.child(div().text_sm().child("Notifications are unavailable until the server connects."));
             }
-            content = content.child(notification_panel);
+            top_bar = top_bar.child(notification_panel);
         }
+
+        let content = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scrollbar()
+            .p_6()
+            .v_flex()
+            .gap_3()
+            .child(top_bar)
+            .child(content);
+
         let content = if let Some(status) = store.action_status.clone() {
             content.child(div().text_sm().text_color(cx.theme().muted_foreground).child(status))
         } else {
