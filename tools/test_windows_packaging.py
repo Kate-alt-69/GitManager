@@ -414,7 +414,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertNotIn('choices=["gpui", "tauri"]', parser)
         self.assertIn('default="gpui"', parser)
         self.assertIn('default="app"', parser)
-        self.assertIn('sidecar_dir / f"gitmanager-ui-{target.triple}{suffix}"', publish)
+        self.assertIn('sidecar_dir / f"gitmanager-{target.triple}{suffix}"', publish)
         self.assertIn('main_name = f"gitmanager-ui{suffix}"', publish)
         self.assertIn('sidecar_names = [', publish)
         gpui_publish = publish.split('if ui_backend == "gpui":', 1)[1].split(
@@ -423,7 +423,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertNotIn('gitmanager-setup', gpui_publish)
         self.assertIn('if target.platform != "windows":', gpui_publish)
         self.assertIn('"ui": ui_backend', publish)
-        self.assertIn('sidecar_dir / f"gitmanager-ui-{triple}.exe"', source)
+        self.assertIn('sidecar_dir / f"gitmanager-{triple}.exe"', source)
         stage = source.split("def stage_windows_mpdev_package(", 1)[1].split(
             "def resolve_build_sha(", 1
         )[0]
