@@ -540,6 +540,35 @@ impl MainView {
         }, cx);
     }
 
+    fn open_item_properties(&mut self, repo_path: String, relative_path: String, cx: &mut Context<Self>) {
+        self.repo_operation_status = Some(format!("Loading properties for {relative_path}…"));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                GitManagerServer::repository_item_properties(repo_path, relative_path)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(properties) => {
+                        let options = WindowOptions {
+                            window_bounds: Some(WindowBounds::centered(None, size(px(440.), px(560.)), cx)),
+                            window_min_size: Some(size(px(380.), px(420.))),
+                            app_id: Some("gitmanager-properties".into()),
+                            ..Default::default()
+                        };
+                        cx.open_window(options, |window, cx| {
+                            let view = cx.new(|cx| MiniSurface::new_properties(properties, cx));
+                            cx.new(|cx| Root::new(view, window, cx))
+                        }).detach_and_log_err(cx);
+                        this.repo_operation_status = None;
+                    }
+                    Err(error) => this.repo_operation_status = Some(format!("Properties unavailable: {error}")),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     fn open_mini(&self, cx: &mut Context<Self>) {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(420.), px(460.)), cx)),
@@ -652,6 +681,15 @@ impl MainView {
                         })),
                 );
             }
+            let properties_repo = repo_path.clone();
+            let properties_path = relative_path.clone();
+            row = row.child(
+                Button::new(("file-properties", element_key(&relative_path)))
+                    .label("Properties")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_item_properties(properties_repo.clone(), properties_path.clone(), cx);
+                    })),
+            );
             rows = rows.child(row);
         }
 
