@@ -2270,6 +2270,21 @@ def build_gitm_sidecar(
         else target_dir / "gitmanager-sidecars" / binary_triple
     )
     sidecar_dir.mkdir(parents=True, exist_ok=True)
+    if ui_backend == "gpui":
+        # Remove outputs from the retired GPUI binary/launcher layout so a
+        # backend switch or incremental build cannot leave stale executables.
+        stale_names = [
+            f"gitmanager-ui{executable_suffix}",
+            f"gitmanager-ui-{binary_triple}{executable_suffix}",
+            f"gitmanager-setup{executable_suffix}",
+            f"gitmanager-setup-{binary_triple}{executable_suffix}",
+            f"GitManager-Setup{executable_suffix}",
+        ]
+        if "windows" in binary_triple:
+            stale_names.append(f"gitmanager.service{executable_suffix}")
+        for stale_name in stale_names:
+            for stale_path in (binary_dir / stale_name, sidecar_dir / stale_name):
+                stale_path.unlink(missing_ok=True)
 
     artifacts = [
         (binary_dir / f"gitm{executable_suffix}", f"gitm-{binary_triple}{executable_suffix}"),
