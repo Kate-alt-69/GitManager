@@ -1228,7 +1228,14 @@ impl Render for MainView {
                     .justify_center()
                     .p_2()
                     .h_16()
-                    .child(div().font_bold().text_lg().text_color(rgb(0xd96b22)).child("◉")),
+                    .child(
+                        img(std::sync::Arc::new(Image::from_bytes(
+                            ImageFormat::Png,
+                            include_bytes!("../../../frontend/static/image/git-managar-orange_default-black.png").to_vec(),
+                        )))
+                        .w(px(44.))
+                        .h(px(44.)),
+                    ),
             )
             .child(self.nav_button("nav-repositories", "Repositories", Page::Repositories, cx))
             .child(self.nav_button("nav-activity", "Activity", Page::Activity, cx))
