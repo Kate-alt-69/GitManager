@@ -1,6 +1,6 @@
 use crate::mini::MiniSurface;
 use crash_helper::EnqueueTaskRequest;
-use gitmanager_core::models::{PullPreview, RepositoryCommitPreview, RepositoryFileEntry, WorktreeChange};
+use gitmanager_core::models::{CommitDetails, PullPreview, RepositoryCommitPreview, RepositoryFileEntry, WorktreeChange};
 use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::Disableable;
@@ -79,6 +79,7 @@ pub struct MainView {
     repo_changes_error: Option<String>,
     repo_operation_status: Option<String>,
     selected_diff: Option<(String, bool, String)>,
+    selected_commit_details: Option<CommitDetails>,
     commit_preview: Option<RepositoryCommitPreview>,
     pull_preview: Option<PullPreview>,
     pull_preview_error: Option<String>,
@@ -128,6 +129,7 @@ impl MainView {
             repo_changes_error: None,
             repo_operation_status: None,
             selected_diff: None,
+            selected_commit_details: None,
             commit_preview: None,
             pull_preview: None,
             pull_preview_error: None,
@@ -143,6 +145,43 @@ impl MainView {
             view.load_repository_changes(path, cx);
         }
         view
+    }
+
+    pub fn new_for_commit(
+        window: &mut Window,
+        repo_path: String,
+        oid: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new(window, cx);
+        if let Some(repository) = view.workspace.read(cx).snapshot.as_ref()
+            .and_then(|snapshot| snapshot.repositories.repositories.iter().find(|repository| repository.path == repo_path))
+        {
+            view.selected_repo_id = Some(repository.id.clone());
+        }
+        view.load_repository_changes(repo_path.clone(), cx);
+        view.load_commit_details(repo_path, oid, cx);
+        view
+    }
+
+    fn load_commit_details(&mut self, repo_path: String, oid: String, cx: &mut Context<Self>) {
+        self.repo_operation_status = Some("Loading commit details…".to_string());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                GitManagerServer::commit_details(repo_path, oid)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(details) => {
+                        this.selected_commit_details = Some(details);
+                        this.repo_operation_status = None;
+                    }
+                    Err(error) => this.repo_operation_status = Some(format!("Commit details unavailable: {error}")),
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     fn nav_button(
@@ -601,7 +640,7 @@ impl MainView {
                             ..Default::default()
                         };
                         cx.open_window(options, |window, cx| {
-                            let view = cx.new(|cx| MiniSurface::new_properties(properties, cx));
+                            let view = cx.new(|cx| MiniSurface::new_properties(properties, repo_path.clone(), cx));
                             cx.new(|cx| Root::new(view, window, cx))
                         }).detach_and_log_err(cx);
                         this.repo_operation_status = None;
@@ -876,6 +915,16 @@ impl MainView {
             panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(status.clone()));
         }
 
+        if let Some(details) = &self.selected_commit_details {
+            panel = panel.child(div().v_flex().gap_2().p_3().border_1().border_color(cx.theme().border)
+                .child(div().font_medium().child(format!("Commit · {}", details.short_oid)))
+                .child(div().text_sm().child(details.summary.clone()))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                    .child(format!("{} <{}> · {}", details.author_name, details.author_email, details.authored_at)))
+                .child(div().text_sm().child(details.message.clone()))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                    .child(format!("{} files · +{} · -{}", details.files_changed, details.insertions, details.deletions))));
+        }
         panel
     }
 
