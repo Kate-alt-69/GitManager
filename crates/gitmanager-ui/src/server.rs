@@ -214,6 +214,16 @@ impl GitManagerServer {
         decode(crash_helper::service_get_repository_changes(repo_path)?, "repository changes")
     }
 
+    pub fn repository_item_properties(
+        repo_path: String,
+        relative_path: String,
+    ) -> Result<gitmanager_core::repository_properties::RepositoryItemProperties, String> {
+        decode(
+            crash_helper::load_service_repository_item_properties(repo_path, relative_path)?,
+            "repository item properties",
+        )
+    }
+
     pub fn read_repository_diff(
         repo_path: String,
         relative_path: String,
