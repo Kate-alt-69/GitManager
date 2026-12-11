@@ -942,10 +942,11 @@ def stage_windows_mpdev_package(
         shutil.copy2(main_exe, staging / main_name)
         resources = staging / "resources"
         resources.mkdir(parents=True, exist_ok=True)
-        # The UI supervisor and background server search the app resource
-        # directory for their sidecars.
+        # GPUI resolves its helpers beside gitmanager-ui.exe. Keep each
+        # executable in one place; the resources directory is for data files.
         for name, source in sidecars.items():
-            shutil.copy2(source, resources / name)
+            destination = staging / name if ui_backend == "gpui" else resources / name
+            shutil.copy2(source, destination)
         (resources / "tools").mkdir(parents=True, exist_ok=True)
         cleaner = project_root / "tools" / "gitmanager_cleaner.py"
         if not cleaner.is_file():
@@ -962,9 +963,14 @@ def stage_windows_mpdev_package(
 
         # Fail closed before publishing or packaging if any executable or the
         # private interpreter is missing or empty. No machine-wide Python is used.
+        sidecar_paths = (
+            list(sidecars)
+            if ui_backend == "gpui"
+            else [f"resources/{name}" for name in sidecars]
+        )
         required = [
             main_name,
-            *(f"resources/{name}" for name in sidecars),
+            *sidecar_paths,
             "resources/python/python.exe",
             "resources/tools/gitmanager_cleaner.py",
         ]
