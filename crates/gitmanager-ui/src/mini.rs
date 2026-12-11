@@ -1,5 +1,7 @@
 use crate::main_view::MainView;
 use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
+use gitmanager_core::repository_properties::{RepositoryItemProperties, RenameEvent};
+use chrono::{Local, TimeZone};
 use gpui_component::scroll::ScrollableElement;
 use gpui_kit::component::{
     h_flex, v_flex, StyledExt as _,
@@ -12,6 +14,8 @@ use gpui_kit::{AppContext as _, Styled as _, *};
 pub struct MiniSurface {
     workspace: Entity<WorkspaceStore>,
     _store_observer: Subscription,
+    properties: Option<RepositoryItemProperties>,
+    rename_history: Option<Vec<RenameEvent>>,
 }
 
 impl MiniSurface {
@@ -21,11 +25,49 @@ impl MiniSurface {
         let mut view = Self {
             workspace: workspace.clone(),
             _store_observer: observer,
+            properties: None,
+            rename_history: None,
         };
         if workspace.read(cx).snapshot.is_none() {
             view.refresh(cx);
         }
         view
+    }
+
+    pub fn new_properties(properties: RepositoryItemProperties, cx: &mut Context<Self>) -> Self {
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let observer = cx.observe(&workspace, |_, _, cx| cx.notify());
+        Self {
+            workspace,
+            _store_observer: observer,
+            properties: Some(properties),
+            rename_history: None,
+        }
+    }
+
+    fn new_rename_history(events: Vec<RenameEvent>, cx: &mut Context<Self>) -> Self {
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let observer = cx.observe(&workspace, |_, _, cx| cx.notify());
+        Self {
+            workspace,
+            _store_observer: observer,
+            properties: None,
+            rename_history: Some(events),
+        }
+    }
+
+    fn open_rename_history(&self, cx: &mut Context<Self>) {
+        let events = self.properties.as_ref().map(|properties| properties.rename_events.clone()).unwrap_or_default();
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(None, size(px(520.), px(360.)), cx)),
+            window_min_size: Some(size(px(420.), px(260.))),
+            app_id: Some("gitmanager-mini-mini".into()),
+            ..Default::default()
+        };
+        cx.open_window(options, |window, cx| {
+            let view = cx.new(|cx| Self::new_rename_history(events, cx));
+            cx.new(|cx| Root::new(view, window, cx))
+        }).detach_and_log_err(cx);
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -89,9 +131,88 @@ impl MiniSurface {
     }
 }
 
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 { format!("{bytes} B") } else { format!("{value:.1} {}", UNITS[unit]) }
+}
+
+fn format_optional_bytes(bytes: Option<u64>) -> String {
+    bytes.map(format_bytes).unwrap_or_else(|| "Not tracked".to_string())
+}
+
+fn property_row(label: &str, value: &str) -> Div {
+    h_flex().items_start().gap_2()
+        .child(div().w_36().text_xs().child(label.to_string()))
+        .child(div().flex_1().text_sm().child(value.to_string()))
+}
+
 impl Render for MiniSurface {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.workspace.read(cx).clone();
+        if let Some(events) = &self.rename_history {
+            let mut timeline = v_flex().size_full().overflow_y_scrollbar().gap_3().p_4()
+                .child(div().font_semibold().child("Rename history"));
+            if events.is_empty() {
+                timeline = timeline.child(div().text_sm().child("Git did not report a confident rename for this item."));
+            } else {
+                for event in events {
+                    let date = Local.timestamp_opt(event.commit.timestamp, 0).single()
+                        .map(|value| value.format("%Y-%m-%d %H:%M").to_string())
+                        .unwrap_or_else(|| event.commit.timestamp.to_string());
+                    let short_oid = event.commit.oid.chars().take(10).collect::<String>();
+                    timeline = timeline.child(
+                        div().v_flex().gap_1().p_3().border_1().border_color(cx.theme().border)
+                            .child(div().text_xs().child(date))
+                            .child(div().text_sm().child(format!("{} → {}", event.old_path, event.new_path)))
+                            .child(div().text_xs().child(format!("{} · {}", event.commit.summary, short_oid))),
+                    );
+                }
+            }
+            return div().size_full().bg(cx.theme().background).text_color(cx.theme().foreground).child(timeline);
+        }
+        if let Some(properties) = &self.properties {
+            let date = |timestamp: Option<i64>| timestamp.and_then(|value| Local.timestamp_opt(value, 0).single())
+                .map(|value| value.format("%Y-%m-%d %H:%M").to_string())
+                .unwrap_or_else(|| "Not available".to_string());
+            let mut panel = v_flex().size_full().overflow_y_scrollbar().gap_3().p_4()
+                .child(div().font_semibold().child("Properties"))
+                .child(div().text_sm().child(properties.relative_path.clone()))
+                .child(div().font_medium().child("General"))
+                .child(property_row("Item type", &properties.item_type))
+                .child(property_row("Git status", if properties.tracked { "Tracked" } else { "Untracked" }))
+                .child(property_row("Working-tree size", &format_bytes(properties.filesystem_size_bytes)))
+                .child(property_row("Git HEAD size", &format_optional_bytes(properties.git_head_size_bytes)))
+                .child(property_row("Historical unique blob size", &format_optional_bytes(properties.historical_unique_blob_bytes)));
+            if let Some(oid) = &properties.lfs_object_oid {
+                let short_oid = oid.chars().take(16).collect::<String>();
+                panel = panel.child(property_row("LFS object", &format!("sha256:{short_oid}")))
+                    .child(property_row("LFS object size", &format_optional_bytes(properties.lfs_object_size_bytes)));
+            }
+            panel = panel.child(div().font_medium().child("Time"))
+                .child(property_row("Last filesystem edit", &date(properties.last_filesystem_modified_unix)));
+            if let Some(commit) = &properties.last_git_commit {
+                panel = panel.child(property_row("Last Git edit", &format!("{} · {}", date(Some(commit.timestamp)), commit.summary)));
+            } else {
+                panel = panel.child(property_row("Last Git edit", "No commit recorded for this path"));
+            }
+            if let Some(commit) = &properties.first_git_commit {
+                panel = panel.child(property_row("First recorded", &date(Some(commit.timestamp))));
+            }
+            panel = panel.child(div().font_medium().child("History"))
+                .child(property_row("Renamed", if properties.rename_events.is_empty() { "No rename detected" } else { "Rename detected" }))
+                .child(Button::new("properties-rename-history").label("Open rename history")
+                    .on_click(cx.listener(|this, _, _, cx| this.open_rename_history(cx))));
+            if properties.history_truncated {
+                panel = panel.child(div().text_xs().child("History scan reached its safety limit; historical totals may be incomplete."));
+            }
+            return div().size_full().bg(cx.theme().background).text_color(cx.theme().foreground).child(panel);
+        }
         let mut content = v_flex().size_full().overflow_y_scrollbar().gap_3().p_4();
         content = content.child(
             h_flex()
