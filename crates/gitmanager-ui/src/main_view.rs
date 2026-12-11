@@ -1142,6 +1142,20 @@ impl MainView {
         div().v_flex().gap_4().child(self.render_heading()).child(accounts)
     }
 
+    fn security_worker_available() -> bool {
+        let Ok(executable) = std::env::current_exe() else {
+            return false;
+        };
+        let Some(directory) = executable.parent() else {
+            return false;
+        };
+        #[cfg(windows)]
+        let worker_name = "gitmanager.security.server.exe";
+        #[cfg(not(windows))]
+        let worker_name = "gitmanager.security.server";
+        directory.join(worker_name).is_file()
+    }
+
     fn render_settings(&self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
         let Some(snapshot) = &store.snapshot else {
             return div().v_flex().gap_4().child(self.render_heading()).child(self.render_status(store, cx));
@@ -1180,6 +1194,32 @@ impl MainView {
                     .border_color(cx.theme().border)
                     .child(div().font_medium().child("Scan roots"))
                     .child(div().text_sm().child(if preferences.scan_roots.is_empty() { "No scan roots configured".to_string() } else { preferences.scan_roots.join("\n") })),
+            )
+            .child(div().font_medium().child("Security"))
+            .child(
+                Switch::new("protect-git-push")
+                    .label("Protect Git Push")
+                    .checked(preferences.protect_git_push)
+                    .disabled(!Self::security_worker_available())
+                    .on_change(cx.listener(|this, value, _, cx| this.update_preferences(cx, |preferences| preferences.protect_git_push = *value))),
+            )
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
+                if Self::security_worker_available() {
+                    "Outgoing commits are checked by gitmanager.server before a GitManager push starts."
+                } else {
+                    "Unavailable: gitmanager.security.server is not installed beside GitManager. Security controls stay disabled until the worker is available."
+                }
+            ))
+            .child(div().font_medium().child("Troubleshoot"))
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .p_3()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(div().font_medium().child("Diagnostics and logs"))
+                    .child(div().text_sm().child("Live App, Server, and configured CloudNode logs will appear here. Search, severity/source filters, and per-source clear actions require the server log-stream IPC endpoint; that endpoint is not implemented yet. No log controls are shown until they can perform real actions.")),
             )
             .child(div().text_sm().child("Preference changes are written by gitmanager.server."))
     }
