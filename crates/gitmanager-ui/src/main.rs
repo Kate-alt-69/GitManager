@@ -83,7 +83,7 @@ fn main() {
         Ok(config) => config,
         Err(error) => {
             eprintln!("Invalid Mini launch configuration: {error}");
-            eprintln!("Example: gitmanager-ui.exe --mini --panel=properties --info=properties.open --target=path:D:\\Project_Customs\\example-folder --target-type=folder --fixed-size=589x240 --able-to-maximise=false --spawn-location=middle-of-main");
+            eprintln!("Example: gitmanager.exe --mini --panel=properties --info=properties.open --target=path:D:\\Project_Customs\\example-folder --target-type=folder --fixed-size=589x240 --able-to-maximise=false --spawn-location=middle-of-main");
             std::process::exit(2);
         }
     };
