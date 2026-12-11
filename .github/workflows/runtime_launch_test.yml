@@ -118,7 +118,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          APP="build/.rcache/x86_64-unknown-linux-gnu/debug/gitmanager"
+          APP="build/.rcache/x86_64-unknown-linux-gnu/debug/gitmanager-ui"
           mkdir -p build/runtime-test
           dbus-run-session -- xvfb-run -a \
             timeout --signal=TERM --kill-after=10s 60s \
