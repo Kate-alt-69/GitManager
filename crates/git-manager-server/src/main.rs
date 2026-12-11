@@ -54,11 +54,32 @@ fn validate_ipc_arguments(arguments: &[std::ffi::OsString]) -> Result<(), String
 }
 
 fn main() {
+    let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if arguments.iter().any(|argument| argument == "--install-user-service") {
+        let executable = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("gitmanager.server: could not resolve executable path: {error}");
+                std::process::exit(2);
+            }
+        };
+        if let Err(error) = gitmanager_server::service_registration::install_user_service(&executable) {
+            eprintln!("gitmanager.server: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if arguments.iter().any(|argument| argument == "--uninstall-user-service") {
+        if let Err(error) = gitmanager_server::service_registration::uninstall_user_service() {
+            eprintln!("gitmanager.server: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if gitmanager_server::try_run_as_windows_service() {
         return;
     }
 
-    let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     if let Err(error) = validate_ipc_arguments(&arguments) {
         eprintln!("gitmanager.server: {error}");
         std::process::exit(2);
