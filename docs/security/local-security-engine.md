@@ -205,3 +205,31 @@ Use Windows UI Automation caret bounds when the terminal exposes them; otherwise
 - Suppressing one finding does not suppress a changed secret or another occurrence.
 - Disabling GPUI or bypassing client-side checks does not bypass server policy.
 - Default scanning sends no repository content or findings over the network.
+
+
+## Settings UI and diagnostics
+
+Settings exposes the server-enforced **Protect Git Push** preference, defaulting to enabled. The preference is persisted in the existing server-owned AppPreferences record; repository configuration cannot override it.
+
+The GPUI control is disabled when the sibling `gitmanager.security.server` executable is absent. Presence is only an installation check: before enabling the control in production, the server must expose a worker health/capability state over the existing authenticated IPC session. A present-but-crashed, incompatible, or unhealthy worker is unavailable and the server must report that state. The UI must never infer health solely from the file existing.
+
+### Troubleshoot view
+
+Provide a dedicated Troubleshoot section with three independently selectable sources:
+
+- **App** — GPUI application logs.
+- **Server** — `gitmanager.server` logs.
+- **CloudNode** — logs only when CloudNode is configured and reachable.
+
+The log viewer contract:
+
+- Stream new entries while the view is open; show a clear disconnected/stale indicator if streaming stops.
+- Search message text and structured fields; support source, severity, time range, and component filters.
+- Preserve timestamps, severity, component, process/session identity, and correlation/task ID.
+- Keep source selection and filters independent so an App error can be correlated with the matching Server/CloudNode entries.
+- Clear logs per source, with a confirmation step. Clearing the viewer must not delete audit/security records or affect files outside the selected log store.
+- Bound retained and streamed data; support pause/resume and copy selected entries.
+- Redact credentials, tokens, private keys, and secret match contents before persistence or display.
+- The App and Server log streams must be available without CloudNode. CloudNode is hidden/disabled until configured; it must not be represented as connected merely because an address is saved.
+
+This requires a server-owned log-stream IPC operation plus an App-local log source and optional CloudNode forwarding. Do not fabricate sample log rows or ship inert search/filter/clear controls while those data sources are not connected.
