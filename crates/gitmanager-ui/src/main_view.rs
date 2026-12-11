@@ -69,6 +69,7 @@ pub struct MainView {
     notifications_open: bool,
     theme_dark: bool,
     setup_root: Option<PathBuf>,
+    setup_step: u8,
     setup_error: Option<String>,
     setup_include_hidden: bool,
     setup_index_dependencies: bool,
@@ -139,6 +140,7 @@ impl MainView {
             notifications_open: false,
             theme_dark: workspace.read(cx).snapshot.as_ref().map(|snapshot| snapshot.preferences.theme_mode == "dark").unwrap_or(false),
             setup_root: None,
+            setup_step: 0,
             setup_error: None,
             setup_include_hidden: false,
             setup_index_dependencies: true,
@@ -1420,62 +1422,91 @@ impl MainView {
             .border_color(cx.theme().border)
             .child(div().text_xl().font_semibold().child("Set up GitManager"))
             .child(div().text_sm().text_color(cx.theme().muted_foreground)
-                .child("Choose the parent folder that contains your Git repositories. GitManager will index repositories beneath this folder; it will not move or modify your projects during setup."))
-            .child(div().font_medium().child("1. Repository folder"))
-            .child(
-                h_flex().items_center().gap_2()
-                    .child(div().flex_1().min_w_0().p_3().border_1().border_color(cx.theme().border)
-                        .child(selected_root))
-                    .child(Button::new("setup-pick-root").label("Choose folder")
-                        .on_click(cx.listener(|this, _, _, cx| this.pick_setup_root(cx)))),
-            )
-            .child(div().font_medium().child("2. Indexing options"))
-            .child(Switch::new("setup-index-hidden")
-                .label("Include hidden folders")
-                .checked(self.setup_include_hidden)
-                .on_change(cx.listener(|this, value, _, cx| {
-                    this.setup_include_hidden = *value;
-                    cx.notify();
-                })))
-            .child(Switch::new("setup-index-dependencies")
-                .label("Index nested dependency repositories")
-                .checked(self.setup_index_dependencies)
-                .on_change(cx.listener(|this, value, _, cx| {
-                    this.setup_index_dependencies = *value;
-                    cx.notify();
-                })))
-            .child(Switch::new("setup-show-dependencies")
-                .label("Show dependency repositories in the workspace")
-                .checked(self.setup_show_dependencies)
-                .on_change(cx.listener(|this, value, _, cx| {
-                    this.setup_show_dependencies = *value;
-                    cx.notify();
-                })));
+                .child(if self.setup_step == 0 {
+                    "Step 1 of 2 · Choose your repository folder."
+                } else {
+                    "Step 2 of 2 · Choose how GitManager indexes repositories."
+                }));
+
+        if self.setup_step == 0 {
+            panel = panel
+                .child(div().font_medium().child("Repository folder"))
+                .child(div().text_sm().text_color(cx.theme().muted_foreground)
+                    .child("Choose the parent folder that contains your repositories. GitManager scans beneath this folder; it will not move or modify your projects."))
+                .child(
+                    h_flex().items_center().gap_2()
+                        .child(div().flex_1().min_w_0().p_3().border_1().border_color(cx.theme().border)
+                            .child(selected_root))
+                        .child(Button::new("setup-pick-root").label("Choose folder")
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_setup_root(cx)))),
+                )
+                .child(
+                    h_flex().justify_end()
+                        .child(Button::new("setup-continue")
+                            .label("Continue")
+                            .disabled(self.setup_root.is_none())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.setup_step = 1;
+                                this.setup_error = None;
+                                cx.notify();
+                            }))),
+                );
+        } else {
+            panel = panel
+                .child(div().font_medium().child("Indexing options"))
+                .child(Switch::new("setup-index-hidden")
+                    .label("Include hidden folders")
+                    .checked(self.setup_include_hidden)
+                    .on_change(cx.listener(|this, value, _, cx| {
+                        this.setup_include_hidden = *value;
+                        cx.notify();
+                    })))
+                .child(Switch::new("setup-index-dependencies")
+                    .label("Index nested dependency repositories")
+                    .checked(self.setup_index_dependencies)
+                    .on_change(cx.listener(|this, value, _, cx| {
+                        this.setup_index_dependencies = *value;
+                        cx.notify();
+                    })))
+                .child(Switch::new("setup-show-dependencies")
+                    .label("Show dependency repositories in the workspace")
+                    .checked(self.setup_show_dependencies)
+                    .on_change(cx.listener(|this, value, _, cx| {
+                        this.setup_show_dependencies = *value;
+                        cx.notify();
+                    })))
+                .child(
+                    h_flex().justify_between()
+                        .child(Button::new("setup-back").label("Back")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.setup_step = 0;
+                                this.setup_error = None;
+                                cx.notify();
+                            })))
+                        .child(Button::new("setup-finish")
+                            .label("Finish setup")
+                            .disabled(self.setup_root.is_none() || store.loading)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let store = this.workspace.read(cx).clone();
+                                this.finish_first_run(&store, cx);
+                            }))),
+                );
+        }
 
         if let Some(error) = &self.setup_error {
             panel = panel.child(div().text_sm().text_color(cx.theme().destructive).child(error.clone()));
         }
         if store.loading {
             panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground)
-                .child("Preparing your settings…"));
+                .child("Preparing your settings and starting the server…"));
         }
-        panel = panel.child(
-            h_flex().justify_end()
-                .child(Button::new("setup-finish")
-                    .label("Finish setup")
-                    .disabled(self.setup_root.is_none() || store.loading)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let store = this.workspace.read(cx).clone();
-                        this.finish_first_run(&store, cx);
-                    }))),
-        );
 
         div().size_full().flex().items_center().justify_center()
             .p_6().bg(cx.theme().background).text_color(cx.theme().foreground)
             .child(panel)
     }
 
-    fn render_settings(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
+        fn render_settings(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
         let preferences = store.snapshot.as_ref()
             .map(|snapshot| snapshot.preferences.clone())
             .unwrap_or_default();
