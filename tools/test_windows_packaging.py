@@ -402,9 +402,9 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         for binary in ("gitm", "crash_helper", "gitmanager-server"):
             self.assertIn(binary, sidecar_builder)
         self.assertNotIn('"gitmanager-setup"', sidecar_builder)
-        self.assertNotIn('"gitmanager.service-', sidecar_builder)
+        self.assertIn('elif "windows" not in binary_triple:', sidecar_builder)
 
-    def test_gpui_is_the_default_app_backend_and_publishes_as_gitmanager(self):
+    def test_gpui_is_the_default_app_backend_and_publishes_one_ui_binary(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
         parser = source.split("def main() -> int:", 1)[1]
         publish = source.split("def publish_build_outputs(", 1)[1].split(
@@ -417,9 +417,11 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('sidecar_dir / f"gitmanager-ui-{target.triple}{suffix}"', publish)
         self.assertIn('main_name = f"gitmanager-ui{suffix}"', publish)
         self.assertIn('sidecar_names = [', publish)
-        self.assertNotIn('f"gitmanager{suffix}"', publish)
-        self.assertNotIn('f"gitmanager-setup{suffix}"', publish)
-        self.assertNotIn('f"gitmanager.service{suffix}"', publish)
+        gpui_publish = publish.split('if ui_backend == "gpui":', 1)[1].split(
+            '        else:\n            main_name = f"gitmanager{suffix}"', 1
+        )[0]
+        self.assertNotIn('gitmanager-setup', gpui_publish)
+        self.assertNotIn('gitmanager.service', gpui_publish)
         self.assertIn('"ui": ui_backend', publish)
         self.assertIn('sidecar_dir / f"gitmanager-ui-{triple}.exe"', source)
         self.assertIn('ui_backend="gpui"', source)
