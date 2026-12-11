@@ -55,6 +55,7 @@ impl Page {
 pub struct MainView {
     workspace: Entity<WorkspaceStore>,
     page: Page,
+    notifications_open: bool,
     selected_repo_id: Option<String>,
     repository_filter: Entity<InputState>,
     commit_message: Entity<InputState>,
@@ -95,6 +96,7 @@ impl MainView {
         let mut view = Self {
             workspace: workspace.clone(),
             page: Page::Repositories,
+            notifications_open: false,
             selected_repo_id: None,
             repository_filter,
             commit_message,
@@ -788,15 +790,50 @@ impl MainView {
                 let selected = self.selected_repo_id.as_deref() == Some(repository.id.as_str())
                     || (self.selected_repo_id.is_none() && index == 0);
                 let label = format!("{}   ·   {}", repository.name, repository.current_branch);
+                let task = snapshot.tasks.groups.iter()
+                    .find(|group| group.repo_name == repository.name)
+                    .and_then(|group| group.tasks.iter()
+                        .find(|task| task.status == "running" || task.status == "queued"));
+                let task_line = task.map(|task| {
+                    format!("{} · {}% · {}", task.title, task.progress, task.phase)
+                });
+                let activity = if let Some(task_line) = task_line {
+                    format!("⟳  {task_line}")
+                } else if repository.dirty_files_count > 0 {
+                    format!("{} local change(s)", repository.dirty_files_count)
+                } else {
+                    "Working tree clean".to_string()
+                };
                 list = list.child(
-                    Button::new(("repository", element_key(&repository.id)))
-                        .label(label)
-                        .selected(selected)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_repo_id = Some(id.clone());
-                            this.load_repository_changes(repository_path.clone(), cx);
-                            cx.notify();
-                        })),
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .p_2()
+                        .bg(rgb(0xffffff))
+                        .border_1()
+                        .border_color(if selected { rgb(0x8bb8e8) } else { rgb(0xd8dee8) })
+                        .child(
+                            Button::new(("repository", element_key(&repository.id)))
+                                .label(label)
+                                .selected(selected)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.selected_repo_id = Some(id.clone());
+                                    this.load_repository_changes(repository_path.clone(), cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if task.is_some() { rgb(0x1769aa) } else { rgb(0x687586) })
+                                .child(activity),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x7b8492))
+                                .child(format!("{} · {} changed · {}", repository.current_branch, repository.dirty_files_count, if repository.has_remote { "Remote" } else { "Local" })),
+                        ),
                 );
             }
             if snapshot.repositories.repositories.is_empty() {
@@ -813,6 +850,20 @@ impl MainView {
                     div()
                         .text_sm()
                         .child(format!("Showing 80 of {} matching repositories", filtered_repositories.len())),
+                );
+            }
+        } else if store.loading {
+            for _ in 0..5 {
+                list = list.child(
+                    div()
+                        .v_flex()
+                        .gap_2()
+                        .p_3()
+                        .bg(rgb(0xffffff))
+                        .border_1()
+                        .border_color(rgb(0xe0e5ec))
+                        .child(div().h_3().w_32().bg(rgb(0xe9edf2)))
+                        .child(div().h_2().w_48().bg(rgb(0xf0f2f5))),
                 );
             }
         } else {
@@ -939,8 +990,9 @@ impl MainView {
                             .flex_1()
                             .min_w_0()
                             .p_4()
+                            .bg(rgb(0xffffff))
                             .border_1()
-                            .border_color(cx.theme().border)
+                            .border_color(rgb(0xd9e0e8))
                             .child(detail_view),
                     ),
             )
@@ -1168,14 +1220,15 @@ impl Render for MainView {
             .gap_2()
             .p_3()
             .border_r_1()
-            .border_color(cx.theme().border)
+            .border_color(rgb(0xd5dde7))
             .child(
                 div()
                     .v_flex()
-                    .gap_1()
+                    .items_center()
+                    .justify_center()
                     .p_2()
-                    .child(div().font_bold().child("GitManager"))
-                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Native workspace")),
+                    .h_16()
+                    .child(div().font_bold().text_lg().text_color(rgb(0xd96b22)).child("◉")),
             )
             .child(self.nav_button("nav-repositories", "Repositories", Page::Repositories, cx))
             .child(self.nav_button("nav-activity", "Activity", Page::Activity, cx))
@@ -1192,7 +1245,27 @@ impl Render for MainView {
             Page::About => self.render_about(cx),
         };
 
-        let content = div()
+        let unread_count = store.snapshot.as_ref()
+            .map(|snapshot| snapshot.notifications.iter().filter(|item| !item.read).count())
+            .unwrap_or(0);
+        let top_bar = h_flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("main-notifications")
+                    .label(if unread_count > 0 {
+                        format!("Notifications · {unread_count}")
+                    } else {
+                        "Notifications".to_string()
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.notifications_open = !this.notifications_open;
+                        cx.notify();
+                    })),
+            );
+
+        let mut content = div()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -1200,7 +1273,52 @@ impl Render for MainView {
             .p_6()
             .v_flex()
             .gap_3()
+            .child(top_bar)
             .child(content);
+
+        if self.notifications_open {
+            let mut notification_panel = div()
+                .v_flex()
+                .gap_2()
+                .p_3()
+                .bg(rgb(0xffffff))
+                .border_1()
+                .border_color(rgb(0xcbd5e1))
+                .child(div().font_semibold().child("Notifications"));
+            if let Some(snapshot) = &store.snapshot {
+                for notification in snapshot.notifications.iter().take(5) {
+                    let id = notification.id.clone();
+                    let dismiss_id = id.clone();
+                    notification_panel = notification_panel.child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .p_2()
+                            .border_b_1()
+                            .border_color(rgb(0xe5e9ef))
+                            .child(div().font_medium().child(notification.title.clone()))
+                            .child(div().text_sm().text_color(rgb(0x536174)).child(notification.body.clone()))
+                            .child(
+                                h_flex()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(Button::new(("main-notification-read", element_key(&id)))
+                                        .label("Mark read")
+                                        .on_click(cx.listener(move |this, _, _, cx| this.mark_notification_read(id.clone(), cx))))
+                                    .child(Button::new(("main-notification-dismiss", element_key(&dismiss_id)))
+                                        .label("Dismiss")
+                                        .on_click(cx.listener(move |this, _, _, cx| this.dismiss_notification(dismiss_id.clone(), cx)))),
+                            ),
+                    );
+                }
+                if snapshot.notifications.is_empty() {
+                    notification_panel = notification_panel.child(div().text_sm().text_color(rgb(0x687586)).child("You're all caught up."));
+                }
+            } else {
+                notification_panel = notification_panel.child(div().text_sm().child("Notifications are unavailable until the server connects."));
+            }
+            content = content.child(notification_panel);
+        }
         let content = if let Some(status) = store.action_status.clone() {
             content.child(div().text_sm().text_color(cx.theme().muted_foreground).child(status))
         } else {
@@ -1210,9 +1328,9 @@ impl Render for MainView {
         h_flex()
             .size_full()
             .items_stretch()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(navigation)
-            .child(content)
+            .bg(rgb(0xf3f5f8))
+            .text_color(rgb(0x202a36))
+            .child(navigation.bg(rgb(0xeaf0f6)))
+            .child(content.bg(rgb(0xf5f7fa)))
     }
 }
