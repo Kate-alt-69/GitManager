@@ -1453,7 +1453,7 @@ impl MainView {
                 })));
 
         if let Some(error) = &self.setup_error {
-            panel = panel.child(div().text_sm().text_color(cx.theme().danger).child(error.clone()));
+            panel = panel.child(div().text_sm().text_color(cx.theme().destructive).child(error.clone()));
         }
         if store.loading {
             panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground)
