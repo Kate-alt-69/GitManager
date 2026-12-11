@@ -1143,17 +1143,10 @@ impl MainView {
     }
 
     fn security_worker_available() -> bool {
-        let Ok(executable) = std::env::current_exe() else {
-            return false;
-        };
-        let Some(directory) = executable.parent() else {
-            return false;
-        };
-        #[cfg(windows)]
-        let worker_name = "gitmanager.security.server.exe";
-        #[cfg(not(windows))]
-        let worker_name = "gitmanager.security.server";
-        directory.join(worker_name).is_file()
+        // Fail closed until gitmanager.server exposes an authenticated worker
+        // health/capability response over the existing IPC session. Checking
+        // whether a sidecar file exists is not proof that the worker is alive.
+        false
     }
 
     fn render_settings(&self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
@@ -1207,7 +1200,7 @@ impl MainView {
                 if Self::security_worker_available() {
                     "Outgoing commits are checked by gitmanager.server before a GitManager push starts."
                 } else {
-                    "Unavailable: gitmanager.security.server is not installed beside GitManager. Security controls stay disabled until the worker is available."
+                    "Unavailable: gitmanager.server has not confirmed a healthy security worker. Security controls stay disabled until it reports ready."
                 }
             ))
             .child(div().font_medium().child("Troubleshoot"))
