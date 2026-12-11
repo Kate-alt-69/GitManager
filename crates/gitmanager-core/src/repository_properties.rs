@@ -98,6 +98,28 @@ fn add_tree_blob_sizes(
     Ok(())
 }
 
+fn sum_tree_blob_bytes(repo: &Repository, tree: &Tree<'_>) -> Result<u64, String> {
+    let mut total = 0u64;
+    for entry in tree.iter() {
+        match entry.kind() {
+            Some(ObjectType::Blob) => {
+                let blob = repo.find_blob(entry.id())
+                    .map_err(|error| format!("Could not inspect Git blob: {error}"))?;
+                total = total.saturating_add(blob.size() as u64);
+            }
+            Some(ObjectType::Tree) => {
+                let child = entry.to_object(repo)
+                    .map_err(|error| format!("Could not inspect Git folder: {error}"))?
+                    .into_tree()
+                    .map_err(|_| "A Git folder could not be opened.".to_string())?;
+                total = total.saturating_add(sum_tree_blob_bytes(repo, &child)?);
+            }
+            _ => {}
+        }
+    }
+    Ok(total)
+}
+
 fn entry_size(repo: &Repository, entry: &TreeEntry<'_>) -> Result<u64, String> {
     match entry.kind() {
         Some(ObjectType::Blob) => Ok(repo.find_blob(entry.id())
@@ -106,9 +128,7 @@ fn entry_size(repo: &Repository, entry: &TreeEntry<'_>) -> Result<u64, String> {
             let tree = entry.to_object(repo)
                 .map_err(|error| format!("Could not open Git folder object: {error}"))?
                 .into_tree().map_err(|_| "The selected Git folder is invalid.".to_string())?;
-            let mut sizes = HashMap::new();
-            add_tree_blob_sizes(repo, &tree, "", &mut sizes)?;
-            Ok(sizes.values().sum())
+            sum_tree_blob_bytes(repo, &tree)
         }
         _ => Ok(0),
     }
