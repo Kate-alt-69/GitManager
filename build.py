@@ -2859,7 +2859,7 @@ def build_local_store_package(
     release: bool,
     already_compiled: bool = False,
 ) -> int:
-    """Package Flatpak or Store MSIX from a completed app compile pass when requested."""
+    """Legacy package helper; GPUI store packaging is not enabled by the build command."""
     if store == "flatpak":
         if target.platform != "linux":
             log_err("Flatpak packaging is supported only from a native Linux build host.")
@@ -2990,7 +2990,7 @@ def publish_build_outputs(
     bundle: bool,
     include_mpdev: bool = False,
     bundle_formats: Optional[str] = None,
-    ui_backend: str = "tauri",
+    ui_backend: str = "gpui",
 ) -> int:
     """Copy the selected desktop app and runtime sidecars into build/dist."""
     selector = os.environ.get("GITMANAGER_BUILD_SELECTOR", "").strip()
@@ -3145,7 +3145,7 @@ def package_local_target(
     toolchain_arg: str,
     release: bool,
 ) -> int:
-    """Create installers for one already-compiled target; never compile its app again."""
+    """Legacy packaging helper; the public build command currently emits GPUI app payloads only."""
     if target.platform == "windows":
         # CPython is staged in a shared source directory. Restore the selected
         # target's runtime after the whole compile matrix, before Tauri bundles
@@ -3239,173 +3239,63 @@ def run_build_or_dev(
     toolchain_arg: str,
     has_cargo_tauri: bool,
     release: bool,
-    bundle: bool = True,
+    bundle: bool = False,
     bundle_formats: Optional[str] = None,
     ui_backend: str = "gpui",
 ) -> int:
-    src_tauri_dir = project_root / "src-tauri"
-
-    if ui_backend == "gpui":
-        if bundle:
-            log_err("GPUI installer packaging is not wired yet. Use --type app; pass --ui tauri only for the legacy installer.")
-            return 2
-        if mode == "check":
-            command = ["cargo"]
-            if toolchain_arg:
-                command.append(toolchain_arg)
-            command.extend([
-                "check", "-p", "gitmanager-ui", "-p", "gitm-cli",
-                "-p", "gitmanager-setup", "-p", "crash-helper",
-                "-p", "gitmanager-server",
-            ])
-            return run_command(command, cwd=project_root, work="GPUI cargo check", progress="1/1")
-        if mode not in ("build", "dev"):
-            log_err(f"Unsupported GPUI build mode: {mode}")
-            return 2
-
-        sidecar_result = build_gitm_sidecar(project_root, toolchain_arg, release, ui_backend="gpui")
-        if sidecar_result != 0:
-            return sidecar_result
-
-        if mode == "dev":
-            command = ["cargo"]
-            if toolchain_arg:
-                command.append(toolchain_arg)
-            command.extend(["run", "-p", "gitmanager-ui"])
-            target_triple = os.environ.get("CARGO_BUILD_TARGET", "").strip()
-            if target_triple:
-                command.extend(["--target", target_triple])
-            if release:
-                command.append("--release")
-            return run_command(command, cwd=project_root, work="GPUI dev", progress="1/1")
-
-        if platform.system() == "Windows":
-            runtime_result = prepare_windows_python_runtime(project_root)
-            if runtime_result != 0:
-                return runtime_result
-            packaging_inputs_result = verify_windows_packaging_inputs(project_root, ui_backend="gpui")
-            if packaging_inputs_result != 0:
-                return packaging_inputs_result
-            stage_result = stage_windows_mpdev_package(project_root, toolchain_arg, release, ui_backend="gpui")
-            if stage_result != 0:
-                return stage_result
-
-        return publish_build_outputs(project_root, release, False, ui_backend="gpui")
+    """Build, check, or run GitManager's native GPUI application and sidecars."""
+    if ui_backend != "gpui":
+        log_err(f"Unsupported desktop backend: {ui_backend}. GitManager builds with GPUI.")
+        return 2
+    if bundle:
+        log_err("GPUI installer packaging is not wired yet. Use --type app.")
+        return 2
 
     if mode == "check":
-        log_info("Running `cargo check` on Pure-Rust Tauri v2 backend...")
-        cmd = ["cargo"]
+        command = ["cargo"]
         if toolchain_arg:
-            cmd.append(toolchain_arg)
-        cmd.extend(["check", "--manifest-path", str(src_tauri_dir / "Cargo.toml")])
-        return run_command(cmd, work="Cargo check", progress="1/1")
+            command.append(toolchain_arg)
+        command.extend([
+            "check", "-p", "gitmanager-ui", "-p", "gitm-cli",
+            "-p", "gitmanager-setup", "-p", "crash-helper",
+            "-p", "gitmanager-server",
+        ])
+        return run_command(command, cwd=project_root, work="GPUI cargo check", progress="1/1")
 
-    if mode == "build" and os.environ.get("GITMANAGER_SKIP_CLOUD_NODE_BUNDLE") != "1":
-        cloud_node_result = prepare_cloud_node_deployment(project_root)
-        if cloud_node_result != 0:
-            return cloud_node_result
+    if mode not in ("build", "dev"):
+        log_err(f"Unsupported GPUI build mode: {mode}")
+        return 2
 
-    if mode == "build" and bundle:
-        prerequisite_result = verify_windows_installer_tools()
-        if prerequisite_result != 0:
-            return prerequisite_result
+    sidecar_result = build_gitm_sidecar(project_root, toolchain_arg, release, ui_backend="gpui")
+    if sidecar_result != 0:
+        return sidecar_result
 
-    if mode == "build" and platform.system() == "Windows":
+    if mode == "dev":
+        command = ["cargo"]
+        if toolchain_arg:
+            command.append(toolchain_arg)
+        command.extend(["run", "-p", "gitmanager-ui"])
+        target_triple = os.environ.get("CARGO_BUILD_TARGET", "").strip()
+        if target_triple:
+            command.extend(["--target", target_triple])
+        if release:
+            command.append("--release")
+        return run_command(command, cwd=project_root, work="GPUI dev", progress="1/1")
+
+    if platform.system() == "Windows":
         runtime_result = prepare_windows_python_runtime(project_root)
         if runtime_result != 0:
             return runtime_result
-        packaging_inputs_result = verify_windows_packaging_inputs(project_root)
+        packaging_inputs_result = verify_windows_packaging_inputs(project_root, ui_backend="gpui")
         if packaging_inputs_result != 0:
             return packaging_inputs_result
+        stage_result = stage_windows_mpdev_package(
+            project_root, toolchain_arg, release, ui_backend="gpui"
+        )
+        if stage_result != 0:
+            return stage_result
 
-    if mode == "build" and not has_cargo_tauri:
-        log_err("The Tauri CLI is required to create GitManager-Setup.exe. Install failed or pass --install-tauri-cli.")
-        return 1
-
-    if mode in ("build", "dev"):
-        sidecar_result = build_gitm_sidecar(project_root, toolchain_arg, release, ui_backend="tauri")
-        if sidecar_result != 0:
-            return sidecar_result
-
-    if has_cargo_tauri:
-        cmd = ["cargo"]
-        if toolchain_arg:
-            cmd.append(toolchain_arg)
-        if mode == "dev":
-            cmd.extend(["tauri", "dev"])
-        else:
-            cmd.extend(["tauri", "build"])
-            target_triple = os.environ.get("CARGO_BUILD_TARGET", "").strip()
-            if target_triple:
-                cmd.extend(["--target", target_triple])
-            if not bundle:
-                cmd.append("--no-bundle")
-            elif bundle_formats:
-                cmd.extend(["--bundles", bundle_formats])
-            elif target_triple == "armv7-unknown-linux-gnueabihf":
-                # Cross-built ARMv7 AppImages need a QEMU runtime; ship native
-                # Debian/RPM packages for this target in the first matrix pass.
-                cmd.extend(["--bundles", "deb,rpm"])
-            if not release:
-                cmd.append("--debug")
-            elif platform.system() == "Windows":
-                signing_config = prepare_windows_tauri_signing_config(project_root)
-                if signing_config is None:
-                    log_err("Could not prepare an explicit Windows signing override; refusing to build with an ambiguous signing configuration.")
-                    return 1
-                cmd.extend(["--config", str(signing_config.resolve())])
-        rc = run_command(cmd, cwd=src_tauri_dir, work=f"Tauri {mode}", progress="1/1")
-        if rc != 0 or mode != "build":
-            return rc
-
-        # Stage the Windows app resources for both app-only and installer outputs.
-        if platform.system() == "Windows":
-            stage_result = stage_windows_mpdev_package(project_root, toolchain_arg, release)
-            if stage_result != 0:
-                return stage_result
-
-        # NSIS remains the fallback setup executable. MPDEV is the required
-        # producer of both Windows MSI and MSIX installers for every Windows
-        # architecture selected by the local build script.
-        include_mpdev = False
-        if bundle and platform.system() == "Windows":
-            if name_windows_setup_installer(project_root, release) is None:
-                return 1
-            manifest_result, mpdev_manifest = prepare_master_packager_manifest(project_root)
-            if manifest_result != 0 or mpdev_manifest is None:
-                return manifest_result or 1
-            if os.environ.get("GITMANAGER_DEFER_MPDEV_PACKAGING") == "1":
-                # Release CI signs the staged binaries before it invokes MPDEV.
-                # Ordinary local builds always package MSI/MSIX immediately.
-                log_info("MPDEV manifest is ready; release signing runs before MSI/MSIX generation.")
-            else:
-                mpdev_result, mpdev_packages = build_master_packager_installers(project_root, mpdev_manifest)
-                if mpdev_result != 0 or not mpdev_packages:
-                    return mpdev_result or 1
-                include_mpdev = True
-        if publish_build_outputs(
-            project_root,
-            release,
-            bundle,
-            include_mpdev,
-            bundle_formats=bundle_formats,
-        ) != 0:
-            return 1
-        return 0
-
-    # Fallback direct Cargo execution
-    cmd = ["cargo"]
-    if toolchain_arg:
-        cmd.append(toolchain_arg)
-
-    if mode == "dev":
-        cmd.extend(["run", "--bin", "gitmanager", "--manifest-path", str(src_tauri_dir / "Cargo.toml")])
-    else:
-        cmd.extend(["build", "--bins", "--manifest-path", str(src_tauri_dir / "Cargo.toml")])
-        if release:
-            cmd.append("--release")
-
-    return run_command(cmd, cwd=project_root, work=f"Cargo {mode}", progress="1/1")
+    return publish_build_outputs(project_root, release, False, ui_backend="gpui")
 
 
 @tracked_work("Build command")
@@ -3468,12 +3358,12 @@ def main() -> int:
         dest="build_type",
         choices=["installer", "app"],
         default="app",
-        help="Output type: app (default) or installer (legacy Tauri bundle only).",
+        help="Output type: app (default). Installer packaging is not yet available for GPUI.",
     )
     parser.add_argument(
         "--master-packager",
         action="store_true",
-        help="Compatibility flag. MPDEV always builds Windows MSI and MSIX for --type=installer; this option is no longer required.",
+        help="Compatibility flag retained for older build invocations; has no effect on GPUI app builds.",
     )
     parser.add_argument(
         "-store", "--store",
