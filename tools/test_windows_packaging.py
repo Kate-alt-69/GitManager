@@ -398,7 +398,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('"gitmanager-ui"', sidecar_builder)
         self.assertIn('"-p", "gitmanager-ui"', sidecar_builder)
         self.assertIn('"-p", "gitmanager-server"', sidecar_builder)
-        self.assertIn('else:\n            command.extend(["--workspace", "--lib", "--bins"])', sidecar_builder)
+        self.assertIn('else:\n        command.extend(["--workspace", "--lib", "--bins"])', sidecar_builder)
         for binary in ("gitm", "crash_helper", "gitmanager-server"):
             self.assertIn(binary, sidecar_builder)
         self.assertNotIn('"gitmanager-setup"', sidecar_builder)
