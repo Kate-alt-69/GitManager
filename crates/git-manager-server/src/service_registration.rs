@@ -115,7 +115,7 @@ fn install_linux_user_unit(executable: &Path) -> Result<(), String> {
     std::fs::create_dir_all(parent)
         .map_err(|error| format!("Could not create the systemd user-unit directory: {error}"))?;
     let unit = format!(
-        "[Unit]\nDescription=GitManager background server\nAfter=default.target\n\n[Service]\nType=simple\nExecStart={}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n",
+        "[Unit]\nDescription=GitManager background server\n\n[Service]\nType=simple\nExecStart={}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n",
         systemd_quote(executable),
     );
     std::fs::write(&path, unit)
