@@ -63,3 +63,25 @@ Parsed for future panels, but not yet rendered:
 - `pr:<number>`
 
 A future panel must register its supported target kinds and provider before the launcher accepts that combination. Unsupported combinations return a clear startup error instead of opening an empty or misleading window.
+
+
+## Windows GPUI app payload
+
+The GPUI app build publishes one copy of each executable:
+
+```text
+app/
+  gitmanager-ui.exe
+  gitm.exe
+  crash_helper.exe
+  gitmanager.server.exe
+  resources/
+    python/
+    tools/
+```
+
+- `gitmanager-ui.exe` is the only desktop entry point. There is no duplicate `gitmanager.exe` alias.
+- `gitmanager.server.exe` is the only background-server executable in the Windows GPUI payload. The legacy `gitmanager.service.exe` alias is not shipped.
+- `gitm.exe` is the separate command-line client; `crash_helper.exe` is the supervisor. Neither is a copy of the UI or server.
+- `resources/` contains runtime/data resources, not duplicate copies of the executables.
+- The old `gitmanager-setup.exe` bootstrap launcher is not built or published by the GPUI app pipeline. The older Tauri packaging path retains its own setup helper until that path is retired.
