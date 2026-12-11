@@ -11,11 +11,15 @@ use gpui_kit::component::{
 };
 use gpui_kit::{AppContext as _, Styled as _, *};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PropertiesTab { General, Object, History }
+
 pub struct MiniSurface {
     workspace: Entity<WorkspaceStore>,
     _store_observer: Subscription,
     properties: Option<RepositoryItemProperties>,
     rename_history: Option<Vec<RenameEvent>>,
+    properties_tab: PropertiesTab,
 }
 
 impl MiniSurface {
@@ -27,6 +31,7 @@ impl MiniSurface {
             _store_observer: observer,
             properties: None,
             rename_history: None,
+            properties_tab: PropertiesTab::General,
         };
         if workspace.read(cx).snapshot.is_none() {
             view.refresh(cx);
@@ -42,6 +47,7 @@ impl MiniSurface {
             _store_observer: observer,
             properties: Some(properties),
             rename_history: None,
+            properties_tab: PropertiesTab::General,
         }
     }
 
@@ -53,6 +59,7 @@ impl MiniSurface {
             _store_observer: observer,
             properties: None,
             rename_history: Some(events),
+            properties_tab: PropertiesTab::General,
         }
     }
 
@@ -148,7 +155,7 @@ fn format_optional_bytes(bytes: Option<u64>) -> String {
 
 fn property_row(label: &str, value: &str) -> Div {
     h_flex().items_start().gap_2()
-        .child(div().w_36().text_xs().child(label.to_string()))
+        .child(div().w(px(144.)).text_xs().child(label.to_string()))
         .child(div().flex_1().text_sm().child(value.to_string()))
 }
 
@@ -180,40 +187,65 @@ impl Render for MiniSurface {
             let date = |timestamp: Option<i64>| timestamp.and_then(|value| Local.timestamp_opt(value, 0).single())
                 .map(|value| value.format("%Y-%m-%d %H:%M").to_string())
                 .unwrap_or_else(|| "Not available".to_string());
-            let mut panel = v_flex().size_full().overflow_y_scrollbar().gap_3().p_4()
+            let tab_button = |id: &'static str, label: &'static str, selected: bool| {
+                Button::new(id).label(label).on_click(cx.listener(move |this, _, _, cx| {
+                    this.properties_tab = match id {
+                        "properties-tab-object" => PropertiesTab::Object,
+                        "properties-tab-history" => PropertiesTab::History,
+                        _ => PropertiesTab::General,
+                    };
+                    cx.notify();
+                }))
+            };
+            let tabs = h_flex().gap_1()
+                .child(tab_button("properties-tab-general", "General", self.properties_tab == PropertiesTab::General))
+                .child(tab_button("properties-tab-object", "Object", self.properties_tab == PropertiesTab::Object))
+                .child(tab_button("properties-tab-history", "History", self.properties_tab == PropertiesTab::History));
+            let mut panel = v_flex().size_full().gap_3().p_3()
                 .child(div().font_semibold().child("Properties"))
-                .child(div().text_sm().child(properties.relative_path.clone()))
-                .child(div().font_medium().child("General"))
-                .child(property_row("Item type", &properties.item_type))
-                .child(property_row("Git status", if properties.tracked { "Tracked" } else { "Untracked" }))
-                .child(property_row("Working-tree size", &format_bytes(properties.filesystem_size_bytes)))
-                .child(property_row("Git HEAD size", &format_optional_bytes(properties.git_head_size_bytes)))
-                .child(property_row("Historical unique blob size", &format_optional_bytes(properties.historical_unique_blob_bytes)))
-                .child(div().text_xs().text_color(cx.theme().muted_foreground)
-                    .child("Git sizes are uncompressed blob bytes. Historical totals deduplicate identical object IDs; they are not .git packfile disk usage."));
-            if let Some(oid) = &properties.lfs_object_oid {
-                let short_oid = oid.chars().take(16).collect::<String>();
-                panel = panel.child(property_row("LFS object", &format!("sha256:{short_oid}")))
-                    .child(property_row("LFS declared size", &format_optional_bytes(properties.lfs_object_size_bytes)));
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(properties.relative_path.clone()))
+                .child(tabs);
+            match self.properties_tab {
+                PropertiesTab::General => {
+                    panel = panel.child(property_row("Item type", &properties.item_type))
+                        .child(property_row("Git status", if properties.tracked { "Tracked" } else { "Untracked" }))
+                        .child(property_row("Working-tree size", &format_bytes(properties.filesystem_size_bytes)))
+                        .child(property_row("Git HEAD size", &format_optional_bytes(properties.git_head_size_bytes)))
+                        .child(property_row("Last filesystem edit", &date(properties.last_filesystem_modified_unix)));
+                    if let Some(commit) = &properties.last_git_commit {
+                        panel = panel.child(property_row("Last Git edit", &format!("{} · {}", date(Some(commit.timestamp)), commit.summary)));
+                    } else {
+                        panel = panel.child(property_row("Last Git edit", "No commit recorded for this path"));
+                    }
+                    if let Some(commit) = &properties.first_git_commit {
+                        panel = panel.child(property_row("First recorded", &date(Some(commit.timestamp))));
+                    }
+                    panel = panel.child(property_row("Historical unique blob size", &format_optional_bytes(properties.historical_unique_blob_bytes)))
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                            .child("Git sizes are uncompressed blob bytes, not .git packfile disk usage."));
+                }
+                PropertiesTab::Object => {
+                    panel = panel.child(property_row("Object type", properties.head_object_kind.as_deref().unwrap_or("No HEAD object")))
+                        .child(property_row("Object ID", properties.head_object_oid.as_deref().unwrap_or("Not present in HEAD")))
+                        .child(property_row("File mode", &properties.head_file_mode.map(|mode| format!("{mode:06o}")).unwrap_or_else(|| "Not present in HEAD".to_string())))
+                        .child(property_row("Tracking", if properties.tracked { "Present in HEAD" } else { "Not present in HEAD" }));
+                    if let Some(oid) = &properties.lfs_object_oid {
+                        panel = panel.child(property_row("LFS pointer OID", &format!("sha256:{oid}")))
+                            .child(property_row("LFS declared size", &format_optional_bytes(properties.lfs_object_size_bytes)));
+                    }
+                }
+                PropertiesTab::History => {
+                    panel = panel.child(property_row("Recorded changes", &properties.history.len().to_string()))
+                        .child(Button::new("properties-open-history").label("Open History window")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_rename_history(cx))))
+                        .child(property_row("Rename events", if properties.rename_events.is_empty() { "None detected" } else { "Detected in Git history" }))
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                            .child("The separate History window keeps the fixed Properties panel uncluttered."));
+                }
             }
-            panel = panel.child(div().font_medium().child("Time"))
-                .child(property_row("Last filesystem edit", &date(properties.last_filesystem_modified_unix)));
-            if let Some(commit) = &properties.last_git_commit {
-                panel = panel.child(property_row("Last Git edit", &format!("{} · {}", date(Some(commit.timestamp)), commit.summary)));
-            } else {
-                panel = panel.child(property_row("Last Git edit", "No commit recorded for this path"));
-            }
-            if let Some(commit) = &properties.first_git_commit {
-                panel = panel.child(property_row("First recorded", &date(Some(commit.timestamp))));
-            }
-            panel = panel.child(div().font_medium().child("History"))
-                .child(property_row("Rename events", if properties.rename_events.is_empty() { "None detected" } else { "Detected in Git history" }))
-                .child(div().text_xs().text_color(cx.theme().muted_foreground)
-                    .child("Git detects file renames by content similarity. Folder moves are inferred from renamed files inside the folder."))
-                .child(Button::new("properties-rename-history").label("Open rename history")
-                    .on_click(cx.listener(|this, _, _, cx| this.open_rename_history(cx))));
             if properties.history_truncated {
-                panel = panel.child(div().text_xs().child("History scan reached its safety limit; historical totals may be incomplete."));
+                panel = panel.child(div().text_xs().text_color(cx.theme().muted_foreground)
+                    .child("History scan reached its safety limit; results may be incomplete."));
             }
             return div().size_full().bg(cx.theme().background).text_color(cx.theme().foreground).child(panel);
         }
