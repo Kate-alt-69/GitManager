@@ -354,6 +354,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
 #[cfg(test)]
 mod tests {
     use super::lfs_pointer;
+    use std::path::Path;
 
     #[test]
     fn parses_lfs_pointer_size_and_object_id() {
@@ -385,7 +386,7 @@ mod tests {
         fs::create_dir_all(root.join("docs")).expect("create fixture folder");
         fs::write(root.join("docs/notes.txt"), "first version\n").expect("write first version");
 
-        let result = (|| {
+        let result: Result<(), Box<dyn std::error::Error>> = (|| {
             let repo = Repository::init(&root).expect("initialize fixture repository");
             let signature = Signature::now("GitManager Test", "test@example.invalid")
                 .expect("create test signature");
@@ -422,6 +423,7 @@ mod tests {
             assert_eq!(properties.last_git_commit.as_ref().map(|point| point.summary.as_str()), Some("update notes"));
             assert_eq!(properties.head_object_kind.as_deref(), Some("blob"));
             assert_eq!(properties.head_file_mode, Some(0o100644));
+            Ok(())
         })();
 
         let _ = fs::remove_dir_all(&root);
