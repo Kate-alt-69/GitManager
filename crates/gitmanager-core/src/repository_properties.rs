@@ -46,7 +46,7 @@ pub struct RepositoryItemProperties {
 }
 
 fn safe_relative_path(value: &str) -> Result<PathBuf, String> {
-    let normalized = value.replace('\\\\', "/");
+    let normalized = value.replace('\\', "/");
     let path = Path::new(&normalized);
     if path.is_absolute() || path.as_os_str().is_empty() {
         return Err("Select a file or folder inside the repository.".into());
@@ -168,17 +168,19 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
     let local_path = root.join(&relative);
     let metadata = fs::symlink_metadata(&local_path)
         .map_err(|error| format!("Could not inspect selected repository item: {error}"))?;
-    if metadata.file_type().is_symlink() {
-        return Err("Properties do not follow symbolic links.".into());
-    }
-    let canonical = fs::canonicalize(&local_path)
-        .map_err(|error| format!("Could not resolve selected repository item: {error}"))?;
+    let is_symlink = metadata.file_type().is_symlink();
+    let canonical = if is_symlink {
+        local_path.clone()
+    } else {
+        fs::canonicalize(&local_path)
+            .map_err(|error| format!("Could not resolve selected repository item: {error}"))?
+    };
     if !canonical.starts_with(&root) {
         return Err("The selected item resolves outside the repository.".into());
     }
     let is_directory = metadata.is_dir();
-    if !is_directory && !metadata.is_file() {
-        return Err("Properties are available for regular files and folders only.".into());
+    if !is_directory && !metadata.is_file() && !is_symlink {
+        return Err("Properties are available for regular files, folders, and symbolic links only.".into());
     }
     let (filesystem_size_bytes, last_filesystem_modified_unix) = filesystem_size(&canonical, is_directory)?;
 
@@ -187,7 +189,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
         .and_then(|commit| commit.tree().ok());
     let head_entry = head_tree.as_ref().and_then(|tree| tree.get_path(&relative).ok());
     let tracked = head_entry.is_some();
-    let mut item_type = if is_directory { "Folder".to_string() } else { "Untracked file".to_string() };
+    let mut item_type = if is_directory { "Folder".to_string() } else if is_symlink { "Symbolic link".to_string() } else { "Untracked file".to_string() };
     let mut git_head_size_bytes = None;
     let mut lfs_object_oid = None;
     let mut lfs_object_size_bytes = None;
@@ -236,11 +238,15 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
             let blob = repo.find_blob(entry.id()).map_err(|error| error.to_string())?;
             historical_sizes.entry(entry.id().to_string()).or_insert(blob.size() as u64);
         }
-        history.push(history_point(&commit));
-
         if commit.parent_count() > 0 {
             let parent = commit.parent(0).map_err(|error| format!("Could not inspect parent commit: {error}"))?;
             let parent_tree = parent.tree().map_err(|error| format!("Could not inspect parent tree: {error}"))?;
+            let changed = parent_tree.get_path(&relative)
+                .map(|previous| previous.id() != entry.id())
+                .unwrap_or(true);
+            if changed {
+                history.push(history_point(&commit));
+            }
             let mut diff = repo.diff_tree_to_tree(Some(&parent_tree), Some(&tree), None)
                 .map_err(|error| format!("Could not compare Git history: {error}"))?;
             let mut find_options = git2::DiffFindOptions::new();
@@ -260,6 +266,8 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
                     }
                 }
             }
+        } else {
+            history.push(history_point(&commit));
         }
     }
     history.sort_by_key(|point| point.timestamp);
@@ -272,7 +280,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
     };
 
     Ok(RepositoryItemProperties {
-        relative_path: relative.to_string_lossy().replace('\\\\', "/"),
+        relative_path: relative.to_string_lossy().replace('\\', "/"),
         item_type,
         tracked,
         filesystem_size_bytes,
