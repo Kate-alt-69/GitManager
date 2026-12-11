@@ -192,7 +192,7 @@ impl Render for MiniSurface {
             if let Some(oid) = &properties.lfs_object_oid {
                 let short_oid = oid.chars().take(16).collect::<String>();
                 panel = panel.child(property_row("LFS object", &format!("sha256:{short_oid}")))
-                    .child(property_row("LFS object size", &format_optional_bytes(properties.lfs_object_size_bytes)));
+                    .child(property_row("LFS declared size", &format_optional_bytes(properties.lfs_object_size_bytes)));
             }
             panel = panel.child(div().font_medium().child("Time"))
                 .child(property_row("Last filesystem edit", &date(properties.last_filesystem_modified_unix)));
