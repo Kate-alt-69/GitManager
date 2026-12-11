@@ -275,7 +275,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
                 if delta.status() == git2::Delta::Renamed {
                     let old_path = delta.old_file().path().map(|path| path.to_string_lossy().to_string()).unwrap_or_default();
                     let new_path = delta.new_file().path().map(|path| path.to_string_lossy().to_string()).unwrap_or_default();
-                    let selected = relative.to_string_lossy();
+                    let selected = relative.to_string_lossy().to_string();
                     let relevant = if is_directory {
                         old_path.starts_with(&format!("{selected}/")) || new_path.starts_with(&format!("{selected}/"))
                     } else {
