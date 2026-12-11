@@ -7,6 +7,7 @@
 use std::path::Path;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::path::PathBuf;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use std::process::Command;
 
 #[cfg(windows)]
@@ -181,6 +182,7 @@ fn xml_escape(value: &str) -> String {
         .replace('"', "&quot;").replace('\'', "&apos;")
 }
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn command_error(label: &str, output: &std::process::Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
