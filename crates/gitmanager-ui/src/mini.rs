@@ -393,6 +393,7 @@ impl Render for MiniSurface {
                     panel = panel.child(property_row("Object type", properties.head_object_kind.as_deref().unwrap_or("No HEAD object")))
                         .child(property_row("Object ID", properties.head_object_oid.as_deref().unwrap_or("Not present in HEAD")))
                         .child(property_row("File mode", &properties.head_file_mode.map(|mode| format!("{mode:06o}")).unwrap_or_else(|| "Not present in HEAD".to_string())))
+                        .child(property_row("Object content size", &format_optional_bytes(properties.git_head_size_bytes)))
                         .child(property_row("Tracking", if properties.tracked { "Present in HEAD" } else { "Not present in HEAD" }));
                     if let Some(oid) = &properties.lfs_object_oid {
                         panel = panel.child(property_row("LFS pointer OID", &format!("sha256:{oid}")))
