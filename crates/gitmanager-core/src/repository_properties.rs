@@ -367,4 +367,64 @@ mod tests {
     fn rejects_non_pointer_content() {
         assert!(lfs_pointer(b"ordinary file").is_none());
     }
+
+    #[test]
+    fn records_commits_and_head_object_for_a_selected_file() {
+        use git2::{Repository, Signature};
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "gitmanager-properties-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("docs")).expect("create fixture folder");
+        fs::write(root.join("docs/notes.txt"), "first version\n").expect("write first version");
+
+        let result = (|| {
+            let repo = Repository::init(&root).expect("initialize fixture repository");
+            let signature = Signature::now("GitManager Test", "test@example.invalid")
+                .expect("create test signature");
+            let mut index = repo.index().expect("open fixture index");
+            index.add_path(Path::new("docs/notes.txt")).expect("stage first version");
+            index.write().expect("write first index");
+            let first_tree_id = index.write_tree().expect("write first tree");
+            let first_tree = repo.find_tree(first_tree_id).expect("open first tree");
+            repo.commit(Some("HEAD"), &signature, &signature, "add notes", &first_tree, &[])
+                .expect("create first commit");
+
+            fs::write(root.join("docs/notes.txt"), "second version\n").expect("write second version");
+            index.add_path(Path::new("docs/notes.txt")).expect("stage second version");
+            index.write().expect("write second index");
+            let second_tree_id = index.write_tree().expect("write second tree");
+            let second_tree = repo.find_tree(second_tree_id).expect("open second tree");
+            let parent = repo.head().expect("read HEAD").peel_to_commit().expect("open parent");
+            repo.commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                "update notes",
+                &second_tree,
+                &[&parent],
+            )
+            .expect("create second commit");
+
+            let properties = super::inspect_repository_item(
+                root.to_str().expect("UTF-8 fixture path"),
+                "docs/notes.txt",
+            )
+            .expect("inspect selected file");
+            assert_eq!(properties.history.len(), 2);
+            assert_eq!(properties.last_git_commit.as_ref().map(|point| point.summary.as_str()), Some("update notes"));
+            assert_eq!(properties.head_object_kind.as_deref(), Some("blob"));
+            assert_eq!(properties.head_file_mode, Some(0o100644));
+        })();
+
+        let _ = fs::remove_dir_all(&root);
+        result.expect("repository properties history test");
+    }
 }
