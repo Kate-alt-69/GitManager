@@ -33,6 +33,9 @@ pub struct RepositoryItemProperties {
     pub relative_path: String,
     pub item_type: String,
     pub tracked: bool,
+    pub head_object_oid: Option<String>,
+    pub head_object_kind: Option<String>,
+    pub head_file_mode: Option<u32>,
     pub filesystem_size_bytes: u64,
     pub git_head_size_bytes: Option<u64>,
     pub historical_unique_blob_bytes: Option<u64>,
@@ -41,6 +44,7 @@ pub struct RepositoryItemProperties {
     pub last_filesystem_modified_unix: Option<i64>,
     pub last_git_commit: Option<HistoryPoint>,
     pub first_git_commit: Option<HistoryPoint>,
+    pub history: Vec<HistoryPoint>,
     pub rename_events: Vec<RenameEvent>,
     pub history_truncated: bool,
 }
@@ -212,6 +216,14 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
     let tracked = head_entry.is_some();
     let mut item_type = if is_directory { "Folder".to_string() } else if is_symlink { "Symbolic link".to_string() } else { "Untracked file".to_string() };
     let mut git_head_size_bytes = None;
+    let head_object_oid = head_entry.as_ref().map(|entry| entry.id().to_string());
+    let head_object_kind = head_entry.as_ref().map(|entry| match entry.kind() {
+        Some(ObjectType::Blob) => "blob",
+        Some(ObjectType::Tree) => "tree",
+        Some(ObjectType::Commit) => "commit",
+        _ => "unknown",
+    }.to_string());
+    let head_file_mode = head_entry.as_ref().map(|entry| entry.filemode());
     let mut lfs_object_oid = None;
     let mut lfs_object_size_bytes = None;
 
@@ -322,6 +334,9 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
         relative_path: relative.to_string_lossy().replace('\\', "/"),
         item_type,
         tracked,
+        head_object_oid,
+        head_object_kind,
+        head_file_mode,
         filesystem_size_bytes,
         git_head_size_bytes,
         historical_unique_blob_bytes,
@@ -330,6 +345,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
         last_filesystem_modified_unix,
         last_git_commit,
         first_git_commit,
+        history,
         rename_events,
         history_truncated,
     })
