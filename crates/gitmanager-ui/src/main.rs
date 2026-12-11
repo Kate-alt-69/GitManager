@@ -1,4 +1,4 @@
-use gitmanager_ui::{main_view::MainView, mini::MiniSurface, server::{WorkspaceHandle, WorkspaceStore}};
+use gitmanager_ui::{main_view::MainView, mini::MiniSurface, mini_config::{MiniLaunchConfig, MiniSize}, server::{WorkspaceHandle, WorkspaceStore}};
 use gpui_kit::component::Root;
 use gpui_kit::{AppContext as _, *};
 use std::ffi::OsString;
@@ -35,7 +35,15 @@ fn main() {
         std::process::exit(2);
     }
 
-    let mini_mode = args.iter().any(|argument| argument.to_string_lossy() == "--mini");
+    let mini_config = match MiniLaunchConfig::parse(&args) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("Invalid Mini launch configuration: {error}");
+            eprintln!("Example: gitmanager-ui.exe --mini --panel=properties --info=properties.open --target=path:D:\\Project_Customs\\example-folder --target-type=folder --fixed-size=589x240 --able-to-maximise=false --spawn-location=middle-of-main");
+            std::process::exit(2);
+        }
+    };
+    let mini_mode = mini_config.is_some();
     let heartbeat_stop = Arc::new(AtomicBool::new(false));
     let thread_stop = heartbeat_stop.clone();
     let heartbeat_thread = std::thread::Builder::new()
@@ -56,14 +64,30 @@ fn main() {
             cx.set_global(WorkspaceHandle(workspace));
 
             if mini_mode {
+                let config = mini_config.expect("Mini mode requires a parsed launch configuration");
+                let (width, height, fixed_size) = match config.size {
+                    MiniSize::Fixed { width, height } => (width, height, true),
+                    MiniSize::Resizable { width, height } => (width, height, false),
+                };
+                let requested_resizable = !fixed_size;
+                // GPUI 0.13 exposes resizability but no independent maximize toggle.
+                // Disabling maximize therefore also disables resizing when requested.
+                let is_resizable = requested_resizable && config.able_to_maximise;
+                if config.able_to_maximise == false && requested_resizable {
+                    eprintln!("Mini: GPUI currently couples the maximize restriction to resizability; this window will be non-resizable.");
+                }
+                if matches!(config.spawn_location, gitmanager_ui::mini_config::MiniSpawnLocation::MiddleOfMain) {
+                    eprintln!("Mini: middle-of-main requested. Standalone launches currently use the active display center until a parent-window handle is supplied.");
+                }
                 let options = WindowOptions {
-                    window_bounds: Some(WindowBounds::centered(None, size(px(420.), px(460.)), cx)),
-                    window_min_size: Some(size(px(380.), px(320.))),
+                    window_bounds: Some(WindowBounds::centered(None, size(px(width as f32), px(height as f32)), cx)),
+                    window_min_size: if fixed_size { Some(size(px(width as f32), px(height as f32))) } else { Some(size(px(240.), px(160.))) },
+                    is_resizable,
                     app_id: Some("gitmanager-mini".into()),
                     ..Default::default()
                 };
-                gpui_kit::open_window(options, cx, |window, cx| {
-                    let view = cx.new(|cx| MiniSurface::new(window, cx));
+                gpui_kit::open_window(options, cx, move |window, cx| {
+                    let view = cx.new(|cx| MiniSurface::new_configured(config, window, cx));
                     cx.new(|cx| Root::new(view, window, cx))
                 })
                 .detach_and_log_err(cx);
