@@ -3,6 +3,7 @@ use crash_helper::EnqueueTaskRequest;
 use gitmanager_core::models::{PullPreview, RepositoryCommitPreview, WorktreeChange};
 use crate::server::{GitManagerServer, WorkspaceHandle, WorkspaceStore};
 use gpui_component::scroll::ScrollableElement;
+use gpui_component::Disableable;
 use gpui_kit::component::{
     h_flex, v_flex, StyledExt as _,
     ActiveTheme as _,
