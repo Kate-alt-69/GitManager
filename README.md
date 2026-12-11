@@ -60,6 +60,8 @@ The GPUI app payload is the default build output. Installer and Store packaging 
 
 ### Direct GPUI Mini launch
 
+The first launch opens a two-step setup wizard for the repository root and indexing preferences. It prepares GitManager's per-user storage and can register the background server for sign-in on Windows (Task Scheduler), Linux (systemd user service), or macOS (LaunchAgent). See [First-run setup](docs/first-run-setup.md).
+
 The packaged `gitmanager.exe` can launch a configured Mini window directly. See [Mini launch arguments](docs/mini-launch.md) for Properties targets, sizing, and window options.
 
 ## 2. GitManager Core Server & Notifications
