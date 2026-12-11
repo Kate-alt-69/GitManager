@@ -87,7 +87,7 @@ impl MiniLaunchConfig {
                         other => return Err(format!("Unsupported Mini spawn location '{other}'. Supported: middle-of-main, center-screen.")),
                     };
                 }
-                _ => {}
+                _ => return Err(format!("Unknown Mini launch option '{key}'. Check docs/mini-launch.md for supported arguments.")),
             }
         }
 
