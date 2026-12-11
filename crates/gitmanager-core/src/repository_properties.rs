@@ -264,6 +264,8 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
     let mut history = Vec::new();
     let mut rename_events = Vec::new();
     let mut revwalk = repo.revwalk().map_err(|error| format!("Could not read Git history: {error}"))?;
+    revwalk.set_sorting(git2::Sort::TIME | git2::Sort::TOPOLOGICAL)
+        .map_err(|error| format!("Could not order Git history: {error}"))?;
     if let Ok(head) = repo.head().and_then(|head| head.peel_to_commit()) {
         revwalk.push(head.id()).map_err(|error| format!("Could not start Git history: {error}"))?;
     }
@@ -320,8 +322,8 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
             history.push(history_point(&commit));
         }
     }
-    history.sort_by_key(|point| point.timestamp);
-    rename_events.sort_by_key(|event| event.commit.timestamp);
+    history.reverse();
+    rename_events.reverse();
     let first_git_commit = history.first().cloned();
     let last_git_commit = history.last().cloned();
     let historical_unique_blob_bytes = if tracked {
@@ -388,14 +390,17 @@ mod tests {
 
         let result: Result<(), Box<dyn std::error::Error>> = (|| {
             let repo = Repository::init(&root).expect("initialize fixture repository");
-            let signature = Signature::now("GitManager Test", "test@example.invalid")
-                .expect("create test signature");
+            let first_signature = Signature::new(
+                "GitManager Test",
+                "test@example.invalid",
+                &git2::Time::new(1_700_000_000, 0),
+            ).expect("create first test signature");
             let mut index = repo.index().expect("open fixture index");
             index.add_path(Path::new("docs/notes.txt")).expect("stage first version");
             index.write().expect("write first index");
             let first_tree_id = index.write_tree().expect("write first tree");
             let first_tree = repo.find_tree(first_tree_id).expect("open first tree");
-            repo.commit(Some("HEAD"), &signature, &signature, "add notes", &first_tree, &[])
+            repo.commit(Some("HEAD"), &first_signature, &first_signature, "add notes", &first_tree, &[])
                 .expect("create first commit");
 
             fs::write(root.join("docs/notes.txt"), "second version\n").expect("write second version");
@@ -404,10 +409,15 @@ mod tests {
             let second_tree_id = index.write_tree().expect("write second tree");
             let second_tree = repo.find_tree(second_tree_id).expect("open second tree");
             let parent = repo.head().expect("read HEAD").peel_to_commit().expect("open parent");
+            let second_signature = Signature::new(
+                "GitManager Test",
+                "test@example.invalid",
+                &git2::Time::new(1_700_000_060, 0),
+            ).expect("create second test signature");
             repo.commit(
                 Some("HEAD"),
-                &signature,
-                &signature,
+                &second_signature,
+                &second_signature,
                 "update notes",
                 &second_tree,
                 &[&parent],
