@@ -2954,7 +2954,8 @@ fn send_service_request(command: ServiceCommand) -> Result<ServiceResponse, Stri
         | ServiceCommand::Resume
         | ServiceCommand::RequestScan
         | ServiceCommand::RequestRemoteCheck => (Duration::from_secs(2), Duration::from_secs(3)),
-        ServiceCommand::CaptureRepositoryArchive { .. }
+        ServiceCommand::GetRepositoryItemProperties { .. }
+        | ServiceCommand::CaptureRepositoryArchive { .. }
         | ServiceCommand::ListRepositoryArchives { .. }
         | ServiceCommand::RestoreRepositoryArchive { .. }
         | ServiceCommand::ConfigureArchiveCloudStorage { .. }
