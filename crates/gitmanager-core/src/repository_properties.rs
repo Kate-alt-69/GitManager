@@ -1,7 +1,7 @@
 //! Server-side properties for files and folders inside a Git working tree.
 use git2::{ObjectType, Repository, Tree, TreeEntry};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -248,6 +248,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
     }
 
     let mut historical_sizes = HashMap::new();
+    let mut seen_path_objects = HashSet::new();
     let mut history = Vec::new();
     let mut rename_events = Vec::new();
     let mut revwalk = repo.revwalk().map_err(|error| format!("Could not read Git history: {error}"))?;
@@ -264,13 +265,15 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
         let commit = repo.find_commit(oid).map_err(|error| format!("Could not open historical commit: {error}"))?;
         let tree = commit.tree().map_err(|error| format!("Could not open historical tree: {error}"))?;
         let Ok(entry) = tree.get_path(&relative) else { continue };
-        if entry.kind() == Some(ObjectType::Tree) {
-            let folder = entry.to_object(&repo).map_err(|error| error.to_string())?
-                .into_tree().map_err(|_| "Could not open historical folder.".to_string())?;
-            add_tree_blob_sizes(&repo, &folder, "", &mut historical_sizes)?;
-        } else if entry.kind() == Some(ObjectType::Blob) {
-            let blob = repo.find_blob(entry.id()).map_err(|error| error.to_string())?;
-            historical_sizes.entry(entry.id().to_string()).or_insert(blob.size() as u64);
+        if seen_path_objects.insert(entry.id().to_string()) {
+            if entry.kind() == Some(ObjectType::Tree) {
+                let folder = entry.to_object(&repo).map_err(|error| error.to_string())?
+                    .into_tree().map_err(|_| "Could not open historical folder.".to_string())?;
+                add_tree_blob_sizes(&repo, &folder, "", &mut historical_sizes)?;
+            } else if entry.kind() == Some(ObjectType::Blob) {
+                let blob = repo.find_blob(entry.id()).map_err(|error| error.to_string())?;
+                historical_sizes.entry(entry.id().to_string()).or_insert(blob.size() as u64);
+            }
         }
         if commit.parent_count() > 0 {
             let parent = commit.parent(0).map_err(|error| format!("Could not inspect parent commit: {error}"))?;
@@ -280,24 +283,24 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
                 .unwrap_or(true);
             if changed {
                 history.push(history_point(&commit));
-            }
-            let mut diff = repo.diff_tree_to_tree(Some(&parent_tree), Some(&tree), None)
-                .map_err(|error| format!("Could not compare Git history: {error}"))?;
-            let mut find_options = git2::DiffFindOptions::new();
-            find_options.renames(true);
-            let _ = diff.find_similar(Some(&mut find_options));
-            for delta in diff.deltas() {
-                if delta.status() == git2::Delta::Renamed {
-                    let old_path = delta.old_file().path().map(|path| path.to_string_lossy().to_string()).unwrap_or_default();
-                    let new_path = delta.new_file().path().map(|path| path.to_string_lossy().to_string()).unwrap_or_default();
-                    let selected = relative.to_string_lossy().to_string();
-                    let relevant = if is_directory {
-                        old_path.starts_with(&format!("{selected}/")) || new_path.starts_with(&format!("{selected}/"))
-                    } else {
-                        old_path == selected || new_path == selected
-                    };
-                    if relevant {
-                        rename_events.push(RenameEvent { old_path, new_path, commit: history_point(&commit) });
+                let mut diff = repo.diff_tree_to_tree(Some(&parent_tree), Some(&tree), None)
+                    .map_err(|error| format!("Could not compare Git history: {error}"))?;
+                let mut find_options = git2::DiffFindOptions::new();
+                find_options.renames(true);
+                let _ = diff.find_similar(Some(&mut find_options));
+                for delta in diff.deltas() {
+                    if delta.status() == git2::Delta::Renamed {
+                        let old_path = delta.old_file().path().map(|path| path.to_string_lossy().to_string()).unwrap_or_default();
+                        let new_path = delta.new_file().path().map(|path| path.to_string_lossy().to_string()).unwrap_or_default();
+                        let selected = relative.to_string_lossy().to_string();
+                        let relevant = if is_directory {
+                            old_path.starts_with(&format!("{selected}/")) || new_path.starts_with(&format!("{selected}/"))
+                        } else {
+                            old_path == selected || new_path == selected
+                        };
+                        if relevant {
+                            rename_events.push(RenameEvent { old_path, new_path, commit: history_point(&commit) });
+                        }
                     }
                 }
             }
