@@ -17,3 +17,4 @@ crash-helper = { path = "../crash-helper", features = ["account-storage", "repos
 gitmanager-core = { path = "../gitmanager-core" }
 serde = "1.0"
 serde_json = "1.0"
+chrono = "0.4"
