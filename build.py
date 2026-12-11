@@ -2883,8 +2883,11 @@ def publish_build_outputs(
                 f"gitm{suffix}": sidecar_dir / f"gitm-{target.triple}{suffix}",
                 f"crash_helper{suffix}": sidecar_dir / f"crash_helper-{target.triple}{suffix}",
                 f"gitmanager.server{suffix}": sidecar_dir / f"gitmanager.server-{target.triple}{suffix}",
-                f"gitmanager.service{suffix}": sidecar_dir / f"gitmanager.service-{target.triple}{suffix}",
             }
+            if target.platform != "windows":
+                sidecar_sources[f"gitmanager.service{suffix}"] = (
+                    sidecar_dir / f"gitmanager.service-{target.triple}{suffix}"
+                )
             names = [main_name, *sidecar_names]
         else:
             main_name = f"gitmanager{suffix}"
