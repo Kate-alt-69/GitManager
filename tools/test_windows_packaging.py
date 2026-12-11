@@ -962,7 +962,7 @@ class BuildProgressReportingTests(unittest.TestCase):
         self.assertIn('append_resource(&mut output, 24, 1', build_rs)
         self.assertIn('gitmanager.res', build_rs)
         self.assertIn('rustc-link-arg-bin=gitmanager=', build_rs)
-        self.assertNotIn('rc.exe', build_rs)
+        self.assertNotIn('Command::new(compiler)', build_rs)
         self.assertNotIn('rustc-link-arg-bin=gitmanager-ui=', build_rs)
         self.assertNotIn('/WIN32ICON:', build_rs)
 
