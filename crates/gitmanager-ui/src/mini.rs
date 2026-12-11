@@ -119,9 +119,10 @@ impl MiniSurface {
         self.history_details_error = None;
         self.expanded_history_details = None;
         cx.notify();
+        let request_oid = oid.clone();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
-                GitManagerServer::commit_details(repo_path, oid.clone())
+                GitManagerServer::commit_details(repo_path, request_oid)
             }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.expanded_history_commit.as_deref() != Some(oid.as_str()) {
