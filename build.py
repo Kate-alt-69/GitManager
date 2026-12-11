@@ -905,7 +905,7 @@ def stage_windows_mpdev_package(
         else target_dir / "gitmanager-sidecars" / triple
     )
     main_exe = (
-        sidecar_dir / f"gitmanager-ui-{triple}.exe"
+        sidecar_dir / f"gitmanager-{triple}.exe"
         if ui_backend == "gpui"
         else profile_dir / "gitmanager.exe"
     )
@@ -919,7 +919,7 @@ def stage_windows_mpdev_package(
             "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
             "gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe",
         }
-        main_name = "gitmanager-ui.exe"
+        main_name = "gitmanager.exe"
     else:
         sidecars = {
             "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
@@ -942,7 +942,7 @@ def stage_windows_mpdev_package(
         shutil.copy2(main_exe, staging / main_name)
         resources = staging / "resources"
         resources.mkdir(parents=True, exist_ok=True)
-        # GPUI resolves its helpers beside gitmanager-ui.exe. Keep each
+        # GPUI resolves its helpers beside gitmanager.exe. Keep each
         # executable in one place; the resources directory is for data files.
         for name, source in sidecars.items():
             destination = staging / name if ui_backend == "gpui" else resources / name
@@ -2301,8 +2301,8 @@ def build_gitm_sidecar(
         ))
     if ui_backend == "gpui":
         artifacts.append((
-            binary_dir / f"gitmanager-ui{executable_suffix}",
-            f"gitmanager-ui-{binary_triple}{executable_suffix}",
+            binary_dir / f"gitmanager{executable_suffix}",
+            f"gitmanager-{binary_triple}{executable_suffix}",
         ))
 
     # Only Tauri's externalBin build requires placeholder files.
@@ -2871,7 +2871,7 @@ def publish_build_outputs(
             else cargo_target_root(project_root) / "gitmanager-sidecars" / target.triple
         )
         if ui_backend == "gpui":
-            main_name = f"gitmanager-ui{suffix}"
+            main_name = f"gitmanager{suffix}"
             sidecar_names = [
                 f"gitm{suffix}",
                 f"crash_helper{suffix}",
@@ -2911,7 +2911,7 @@ def publish_build_outputs(
         missing = []
         for name in names:
             if name == main_name and ui_backend == "gpui":
-                source = sidecar_dir / f"gitmanager-ui-{target.triple}{suffix}"
+                source = sidecar_dir / f"gitmanager-{target.triple}{suffix}"
             else:
                 source = profile_dir / name
             if not source.is_file() and name in sidecar_sources:
@@ -3096,7 +3096,7 @@ def run_build_or_dev(
         command = ["cargo"]
         if toolchain_arg:
             command.append(toolchain_arg)
-        command.extend(["run", "-p", "gitmanager-ui"])
+        command.extend(["run", "-p", "gitmanager-ui", "--bin", "gitmanager"])
         target_triple = os.environ.get("CARGO_BUILD_TARGET", "").strip()
         if target_triple:
             command.extend(["--target", target_triple])
