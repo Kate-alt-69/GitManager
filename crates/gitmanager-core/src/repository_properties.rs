@@ -223,7 +223,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
         Some(ObjectType::Commit) => "commit",
         _ => "unknown",
     }.to_string());
-    let head_file_mode = head_entry.as_ref().map(|entry| entry.filemode());
+    let head_file_mode = head_entry.as_ref().map(|entry| entry.filemode() as u32);
     let mut lfs_object_oid = None;
     let mut lfs_object_size_bytes = None;
 
