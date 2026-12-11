@@ -421,7 +421,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
             '        else:\n            main_name = f"gitmanager{suffix}"', 1
         )[0]
         self.assertNotIn('gitmanager-setup', gpui_publish)
-        self.assertNotIn('gitmanager.service', gpui_publish)
+        self.assertIn('if target.platform != "windows":', gpui_publish)
         self.assertIn('"ui": ui_backend', publish)
         self.assertIn('sidecar_dir / f"gitmanager-ui-{triple}.exe"', source)
         stage = source.split("def stage_windows_mpdev_package(", 1)[1].split(
