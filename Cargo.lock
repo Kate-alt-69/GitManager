@@ -2771,6 +2771,7 @@ version = "0.1.0"
 name = "gitmanager-ui"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "crash-helper",
  "gitmanager-core",
  "gpui-component",
