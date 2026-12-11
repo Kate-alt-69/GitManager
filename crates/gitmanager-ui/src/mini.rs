@@ -115,7 +115,7 @@ impl MiniSurface {
                 let relative_path = if repository.1.as_os_str().is_empty() {
                     ".".to_string()
                 } else {
-                    repository.1.to_string_lossy().replace('\\\\', "/")
+                    repository.1.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/")
                 };
                 let repo_path = repository.0.to_string_lossy().into_owned();
                 let properties = GitManagerServer::repository_item_properties(repo_path.clone(), relative_path)?;
