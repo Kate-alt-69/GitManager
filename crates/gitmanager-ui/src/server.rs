@@ -206,6 +206,13 @@ impl GitManagerServer {
         decode(value, "new TaskManager task ID")
     }
 
+    pub fn commit_details(repo_path: String, oid: String) -> Result<gitmanager_core::models::CommitDetails, String> {
+        decode(
+            crash_helper::load_service_commit_details(repo_path, oid)?,
+            "commit details",
+        )
+    }
+
     pub fn repository_name(repository: &GitRepositoryInfo) -> String {
         repository.name.clone()
     }
