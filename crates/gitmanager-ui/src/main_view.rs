@@ -18,6 +18,36 @@ use gpui_kit::{AppContext as _, Styled as _, *};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
+
+fn install_background_server_startup() -> Result<(), String> {
+    let app = std::env::current_exe()
+        .map_err(|error| format!("Could not resolve the GitManager application path: {error}"))?;
+    let parent = app.parent()
+        .ok_or_else(|| "GitManager has no executable directory.".to_string())?;
+    let server = parent.join(format!("gitmanager.server{}", std::env::consts::EXE_SUFFIX));
+    if !server.is_file() {
+        return Err(format!("The background server binary is missing: {}", server.display()));
+    }
+    let output = std::process::Command::new(&server)
+        .arg("--install-user-service")
+        .output()
+        .map_err(|error| format!("Could not start the service registration helper: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let detail = if detail.is_empty() {
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    } else {
+        detail
+    };
+    if detail.is_empty() {
+        Err(format!("The server registration command exited with {}.", output.status))
+    } else {
+        Err(detail)
+    }
+}
+
 fn format_bytes_for_ui(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
@@ -74,6 +104,7 @@ pub struct MainView {
     setup_include_hidden: bool,
     setup_index_dependencies: bool,
     setup_show_dependencies: bool,
+    setup_register_service: bool,
     selected_repo_id: Option<String>,
     repository_filter: Entity<InputState>,
     commit_message: Entity<InputState>,
@@ -145,6 +176,7 @@ impl MainView {
             setup_include_hidden: false,
             setup_index_dependencies: true,
             setup_show_dependencies: true,
+            setup_register_service: true,
             selected_repo_id: None,
             repository_filter,
             commit_message,
@@ -1399,11 +1431,19 @@ impl MainView {
         preferences.show_dependency_repositories = self.setup_show_dependencies;
         preferences.first_run_complete = true;
 
+        let register_service = self.setup_register_service;
         self.setup_error = None;
         self.run_action("Preparing GitManager and starting repository indexing…", move || {
             GitManagerServer::save_preferences(preferences)?;
             GitManagerServer::request_scan()?;
-            Ok("Setup complete. Repository indexing has been requested.".to_string())
+            if register_service {
+                match install_background_server_startup() {
+                    Ok(()) => Ok("Setup complete. Repository indexing has started and the background server is registered for future sign-ins.".to_string()),
+                    Err(error) => Ok(format!("Setup complete and indexing has started, but automatic server startup could not be registered: {error}")),
+                }
+            } else {
+                Ok("Setup complete. Repository indexing has started. The background server will run while GitManager is open.".to_string())
+            }
         }, cx);
     }
 
@@ -1473,6 +1513,13 @@ impl MainView {
                     .checked(self.setup_show_dependencies)
                     .on_change(cx.listener(|this, value, _, cx| {
                         this.setup_show_dependencies = *value;
+                        cx.notify();
+                    })))
+                .child(Switch::new("setup-register-server")
+                    .label("Start the background server when I sign in")
+                    .checked(self.setup_register_service)
+                    .on_change(cx.listener(|this, value, _, cx| {
+                        this.setup_register_service = *value;
                         cx.notify();
                     })))
                 .child(
