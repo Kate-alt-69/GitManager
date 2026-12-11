@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-GitManager Tauri v2 Dependency Checker & Build Script
-Supports Windows 10 & 11, Linux, and macOS. The frontend is compiled with Node.js before Tauri packages the static export.
+GitManager GPUI Dependency Checker & Build Script
+Supports Windows 10 & 11, Linux, and macOS. The desktop application is built as a native GPUI binary; no Tauri/WebView frontend is involved.
 
 Features:
 1. Checks if Rust (`rustc` and `cargo`) is installed across PATH and `~/.cargo/bin`.
@@ -892,7 +892,7 @@ def stage_windows_mpdev_package(
     project_root: Path,
     toolchain_arg: str,
     release: bool = True,
-    ui_backend: str = "tauri",
+    ui_backend: str = "gpui",
 ) -> int:
     """Stage the Windows app, runtime and sidecars for installer/store packaging."""
     if platform.system() != "Windows":
@@ -1162,7 +1162,7 @@ def setup_windows_packaging_tools() -> int:
 
 
 @tracked_work("Windows package preflight")
-def verify_windows_packaging_inputs(project_root: Path, ui_backend: str = "tauri") -> int:
+def verify_windows_packaging_inputs(project_root: Path, ui_backend: str = "gpui") -> int:
     """Validate shared Windows resources and, for Tauri, its installer configuration."""
     runtime_dir = project_root / "tools" / "runtime" / "python"
     required_runtime = ("python.exe", "python314.zip", "python314._pth")
@@ -3422,9 +3422,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--ui",
-        choices=["gpui", "tauri"],
+        choices=["gpui"],
         default="gpui",
-        help="Desktop UI backend: gpui (default, native) or tauri (legacy WebView host).",
+        help="Desktop UI backend: GPUI native desktop application.",
     )
     parser.add_argument(
         "--release",
@@ -3445,17 +3445,12 @@ def main() -> int:
     parser.add_argument(
         "--refresh-engine-source",
         action="store_true",
-        help="Force the Tauri frontend hook to resolve the newest CI-green Next.js Engine source.",
+        help="Refresh the pinned Next.js Engine source cache (only needed by legacy frontend tooling).",
     )
     parser.add_argument(
         "--verbose",
         action="store_true",
         help="Show gray diagnostic/debug lines during the build.",
-    )
-    parser.add_argument(
-        "--install-tauri-cli",
-        action="store_true",
-        help="Install the Rust tauri-cli crate if it is not already present.",
     )
     parser.add_argument(
         "--install-packaging-tools",
@@ -3498,11 +3493,11 @@ def main() -> int:
     os.environ["GITMANAGER_BUILD_SHA"] = resolve_build_sha(project_root)
     os.environ["CARGO_TARGET_DIR"] = str(project_root / "build" / ".rcache")
 
-    if args.mode == "build" and args.ui == "gpui" and args.build_type == "installer":
-        log_err("The GPUI installer pipeline is not wired yet. Use --type app, or explicitly select --ui tauri for the legacy installer.")
+    if args.mode == "build" and args.build_type == "installer":
+        log_err("The native GPUI installer pipeline is not wired yet. Use --type app; this build script no longer builds the legacy Tauri application.")
         return 2
-    if args.mode == "build" and args.ui == "gpui" and args.store_target:
-        log_err("Store packaging is still tied to the legacy Tauri payload. Use --ui tauri for --store until GPUI store packaging is implemented.")
+    if args.mode == "build" and args.store_target:
+        log_err("GPUI store packaging is not wired yet. The app build remains available with --type app.")
         return 2
 
     if args.store_target and args.mode not in ("build", "setup-build-tools"):
@@ -3566,13 +3561,10 @@ def main() -> int:
                 return 2
 
     log_info("=" * 72)
-    log_info("GitManager — Native GPUI Build Manager" if args.ui == "gpui" else "GitManager — Legacy Tauri Build Manager")
+    log_info("GitManager — Native GPUI Build Manager")
     log_info("=" * 72)
 
     check_os_system_dependencies(args.ui)
-    if args.ui == "tauri":
-        sanitize_tauri_v2_config(project_root)
-
     toolchain_arg = check_and_resolve_rust(project_root)
     if toolchain_arg is None:
         return 1
@@ -3583,14 +3575,7 @@ def main() -> int:
         "host/target variants), not unique crates; use the package-scoped dependency graph counts above."
     )
 
-    has_cargo_tauri = (
-        check_tauri_rust_cli(
-            toolchain_arg,
-            auto_install=args.install_tauri_cli or args.mode == "build",
-        )
-        if args.ui == "tauri"
-        else False
-    )
+    has_cargo_tauri = False
 
     if args.mode == "deps":
         log_ok("All dependency checks finished.")
@@ -3687,9 +3672,6 @@ def main() -> int:
             return 0
 
         if args.build_type == "installer":
-            if args.ui != "tauri":
-                log_err("Installer packaging is currently supported only by the legacy Tauri backend.")
-                return 2
             if any(target.platform == "windows" for target in selected_targets):
                 prerequisite_result = verify_windows_installer_tools()
                 if prerequisite_result != 0:
