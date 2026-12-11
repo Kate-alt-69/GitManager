@@ -60,7 +60,7 @@ The GPUI app payload is the default build output. Installer and Store packaging 
 
 ### Direct GPUI Mini launch
 
-The packaged `gitmanager-ui.exe` can launch a configured Mini window directly. See [Mini launch arguments](docs/mini-launch.md) for Properties targets, sizing, and window options.
+The packaged `gitmanager.exe` can launch a configured Mini window directly. See [Mini launch arguments](docs/mini-launch.md) for Properties targets, sizing, and window options.
 
 ## 2. GitManager Core Server & Notifications
 
