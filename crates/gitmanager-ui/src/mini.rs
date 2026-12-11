@@ -104,18 +104,6 @@ impl Render for MiniSurface {
 
         if store.loading {
             content = content.child(div().text_sm().text_color(cx.theme().muted_foreground).child("Connecting to gitmanager.server…"));
-        } else if let Some(error) = &store.error {
-            content = content.child(
-                div()
-                    .v_flex()
-                    .gap_2()
-                    .p_3()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(div().font_medium().child("Server unavailable"))
-                    .child(div().text_sm().child(error.clone()))
-                    .child(Button::new("retry-server").label("Retry connection").on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))),
-            );
         } else if let Some(snapshot) = &store.snapshot {
             let server_state = if snapshot.server.suspended {
                 "Paused"
