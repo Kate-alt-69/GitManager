@@ -913,13 +913,22 @@ def stage_windows_mpdev_package(
         log_err(f"Windows desktop executable is missing: {main_exe}")
         return 1
 
-    sidecars = {
-        "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
-        "gitmanager-setup.exe": sidecar_dir / f"gitmanager-setup-{triple}.exe",
-        "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
-        "gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe",
-        "gitmanager.service.exe": sidecar_dir / f"gitmanager.service-{triple}.exe",
-    }
+    if ui_backend == "gpui":
+        sidecars = {
+            "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
+            "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
+            "gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe",
+        }
+        main_name = "gitmanager-ui.exe"
+    else:
+        sidecars = {
+            "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
+            "gitmanager-setup.exe": sidecar_dir / f"gitmanager-setup-{triple}.exe",
+            "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
+            "gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe",
+            "gitmanager.service.exe": sidecar_dir / f"gitmanager.service-{triple}.exe",
+        }
+        main_name = "gitmanager.exe"
     missing = [name for name, source in sidecars.items() if not source.is_file()]
     if missing:
         log_err("Windows sidecar staging is incomplete; missing: " + ", ".join(missing))
@@ -930,7 +939,7 @@ def stage_windows_mpdev_package(
         if staging.exists():
             shutil.rmtree(staging)
         staging.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(main_exe, staging / "gitmanager.exe")
+        shutil.copy2(main_exe, staging / main_name)
         resources = staging / "resources"
         resources.mkdir(parents=True, exist_ok=True)
         # The UI supervisor and background server search the app resource
@@ -954,7 +963,7 @@ def stage_windows_mpdev_package(
         # Fail closed before publishing or packaging if any executable or the
         # private interpreter is missing or empty. No machine-wide Python is used.
         required = [
-            "gitmanager.exe",
+            main_name,
             *(f"resources/{name}" for name in sidecars),
             "resources/python/python.exe",
             "resources/tools/gitmanager_cleaner.py",
@@ -970,7 +979,12 @@ def stage_windows_mpdev_package(
         return 1
 
     log_ok(f"Staged complete Windows app payload: {staging}")
-    log_info("Included gitmanager.exe, crash_helper.exe, background service, gitm, setup helper, cleaner and private CPython.")
+    log_info(
+        f"Included {main_name}, crash_helper.exe, gitmanager.server.exe, gitm.exe, "
+        "cleaner and private CPython."
+        if ui_backend == "gpui"
+        else "Included gitmanager.exe, crash_helper.exe, background service, gitm, setup helper, cleaner and private CPython."
+    )
     return 0
 
 
@@ -2254,10 +2268,6 @@ def build_gitm_sidecar(
     artifacts = [
         (binary_dir / f"gitm{executable_suffix}", f"gitm-{binary_triple}{executable_suffix}"),
         (
-            binary_dir / f"gitmanager-setup{executable_suffix}",
-            f"gitmanager-setup-{binary_triple}{executable_suffix}",
-        ),
-        (
             binary_dir / f"crash_helper{executable_suffix}",
             f"crash_helper-{binary_triple}{executable_suffix}",
         ),
@@ -2265,13 +2275,24 @@ def build_gitm_sidecar(
             binary_dir / f"gitmanager-server{executable_suffix}",
             f"gitmanager.server-{binary_triple}{executable_suffix}",
         ),
-        # Compatibility alias: existing systemd/LaunchAgent registrations may
-        # still point at the old executable path after an in-place upgrade.
-        (
+    ]
+    if ui_backend == "tauri":
+        artifacts.extend([
+            (
+                binary_dir / f"gitmanager-setup{executable_suffix}",
+                f"gitmanager-setup-{binary_triple}{executable_suffix}",
+            ),
+            (
+                binary_dir / f"gitmanager-server{executable_suffix}",
+                f"gitmanager.service-{binary_triple}{executable_suffix}",
+            ),
+        ])
+    elif "windows" not in binary_triple:
+        # Preserve the Unix service-name alias for existing user-level units.
+        artifacts.append((
             binary_dir / f"gitmanager-server{executable_suffix}",
             f"gitmanager.service-{binary_triple}{executable_suffix}",
-        ),
-    ]
+        ))
     if ui_backend == "gpui":
         artifacts.append((
             binary_dir / f"gitmanager-ui{executable_suffix}",
@@ -2313,7 +2334,6 @@ def build_gitm_sidecar(
             for package in (
                 "gitmanager-ui",
                 "gitm-cli",
-                "gitmanager-setup",
                 "crash-helper",
                 "gitmanager-server",
             ):
@@ -2840,40 +2860,52 @@ def publish_build_outputs(
             log_ok(f"Published installer bundles: {installer_dir}")
 
         suffix = ".exe" if target.platform == "windows" else ""
-        setup_alias = "GitManager-Setup" + suffix
         sidecar_dir = (
             project_root / "src-tauri" / "binaries"
             if ui_backend == "tauri"
             else cargo_target_root(project_root) / "gitmanager-sidecars" / target.triple
         )
-        sidecar_sources = {
-            f"gitm{suffix}": sidecar_dir / f"gitm-{target.triple}{suffix}",
-            f"gitmanager-setup{suffix}": sidecar_dir / f"gitmanager-setup-{target.triple}{suffix}",
-            f"crash_helper{suffix}": sidecar_dir / f"crash_helper-{target.triple}{suffix}",
-            f"gitmanager.server{suffix}": sidecar_dir / f"gitmanager.server-{target.triple}{suffix}",
-            f"gitmanager.service{suffix}": sidecar_dir / f"gitmanager.service-{target.triple}{suffix}",
-        }
-        names = (
-            f"gitmanager{suffix}",
-            f"gitm{suffix}",
-            f"gitmanager-setup{suffix}",
-            f"crash_helper{suffix}",
-            f"gitmanager.server{suffix}",
-            f"gitmanager.service{suffix}",
-            f"gitmanager-ui{suffix}",
-            setup_alias,
-        )
+        if ui_backend == "gpui":
+            main_name = f"gitmanager-ui{suffix}"
+            sidecar_names = [
+                f"gitm{suffix}",
+                f"crash_helper{suffix}",
+                f"gitmanager.server{suffix}",
+            ]
+            if target.platform != "windows":
+                sidecar_names.append(f"gitmanager.service{suffix}")
+            sidecar_sources = {
+                f"gitm{suffix}": sidecar_dir / f"gitm-{target.triple}{suffix}",
+                f"crash_helper{suffix}": sidecar_dir / f"crash_helper-{target.triple}{suffix}",
+                f"gitmanager.server{suffix}": sidecar_dir / f"gitmanager.server-{target.triple}{suffix}",
+                f"gitmanager.service{suffix}": sidecar_dir / f"gitmanager.service-{target.triple}{suffix}",
+            }
+            names = [main_name, *sidecar_names]
+        else:
+            main_name = f"gitmanager{suffix}"
+            sidecar_names = [
+                f"gitm{suffix}",
+                f"gitmanager-setup{suffix}",
+                f"crash_helper{suffix}",
+                f"gitmanager.server{suffix}",
+                f"gitmanager.service{suffix}",
+            ]
+            sidecar_sources = {
+                f"gitm{suffix}": sidecar_dir / f"gitm-{target.triple}{suffix}",
+                f"gitmanager-setup{suffix}": sidecar_dir / f"gitmanager-setup-{target.triple}{suffix}",
+                f"crash_helper{suffix}": sidecar_dir / f"crash_helper-{target.triple}{suffix}",
+                f"gitmanager.server{suffix}": sidecar_dir / f"gitmanager.server-{target.triple}{suffix}",
+                f"gitmanager.service{suffix}": sidecar_dir / f"gitmanager.service-{target.triple}{suffix}",
+            }
+            names = [main_name, *sidecar_names, f"GitManager-Setup{suffix}"]
         app_dir = output_root / "app"
         app_dir.mkdir(parents=True, exist_ok=True)
-        if target.platform == "windows" and ui_backend == "gpui":
-            log_info("Publishing gitmanager-ui.exe as the native GPUI entry point; gitmanager.exe remains as a compatibility name.")
         missing = []
         for name in names:
-            source = (
-                sidecar_dir / f"gitmanager-ui-{target.triple}{suffix}"
-                if name == f"gitmanager{suffix}" and ui_backend == "gpui"
-                else profile_dir / name
-            )
+            if name == main_name and ui_backend == "gpui":
+                source = sidecar_dir / f"gitmanager-ui-{target.triple}{suffix}"
+            else:
+                source = profile_dir / name
             if not source.is_file() and name in sidecar_sources:
                 source = sidecar_sources[name]
             if not source.is_file() or source.stat().st_size == 0:
@@ -2893,7 +2925,7 @@ def publish_build_outputs(
             shutil.copytree(staged_resources, resources_dir)
         else:
             resources_dir.mkdir(parents=True, exist_ok=True)
-            for name in names[1:5]:
+            for name in sidecar_names:
                 shutil.copy2(app_dir / name, resources_dir / name)
             cleaner = project_root / "tools" / "gitmanager_cleaner.py"
             if not cleaner.is_file():
