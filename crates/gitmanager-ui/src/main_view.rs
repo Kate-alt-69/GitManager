@@ -1413,12 +1413,12 @@ impl MainView {
             let result = receiver.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(Some(paths)) => {
+                    Ok(Ok(Some(paths))) => {
                         this.setup_root = paths.into_iter().next();
                         this.setup_error = None;
                     }
-                    Ok(None) => {}
-                    Err(error) => {
+                    Ok(Ok(None)) | Err(_) => {}
+                    Ok(Err(error)) => {
                         this.setup_error = Some(format!("Could not open the folder picker: {error}"));
                     }
                 }
