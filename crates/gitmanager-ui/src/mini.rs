@@ -75,8 +75,23 @@ impl MiniSurface {
         }
     }
 
-    pub fn new_configured(config: MiniLaunchConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut view = Self::new(window, cx);
+    pub fn new_configured(config: MiniLaunchConfig, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let observer = cx.observe(&workspace, |_, _, cx| cx.notify());
+        let mut view = Self {
+            workspace,
+            _store_observer: observer,
+            properties: None,
+            rename_history: None,
+            commit_history: None,
+            history_repo_path: None,
+            expanded_history_commit: None,
+            expanded_history_details: None,
+            history_details_loading: false,
+            history_details_error: None,
+            properties_tab: PropertiesTab::General,
+            startup_error: None,
+        };
         match config.target {
             MiniTarget::Path(path) => view.load_path_properties(path, config.target_type, cx),
             MiniTarget::Repository(repository) => {
