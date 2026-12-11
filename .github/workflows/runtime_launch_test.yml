@@ -41,12 +41,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Linux desktop and WebKit runtime dependencies
+      - name: Install Linux desktop and GPUI runtime dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             build-essential curl wget file pkg-config \
-            libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libssl-dev libgtk-3-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libx11-xcb-dev libxcb-randr0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxcb-xkb-dev libxcb-render0-dev \
+            libxcb-render-util0-dev libxcb-icccm4-dev libxcb-keysyms1-dev \
+            libxcb-image0-dev libxcb-util-dev libxcb-cursor-dev \
             libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
             libfuse2 xvfb xauth dbus-x11 time
 
@@ -101,7 +105,7 @@ jobs:
       - name: Verify the expected executable exists
         shell: bash
         run: |
-          APP="build/.rcache/x86_64-unknown-linux-gnu/debug/gitmanager"
+          APP="build/.rcache/x86_64-unknown-linux-gnu/debug/gitmanager-ui"
           test -x "$APP"
           file "$APP"
           ldd "$APP" | tee build/linux-runtime-ldd.txt
@@ -110,7 +114,7 @@ jobs:
             exit 1
           fi
 
-      - name: Launch the actual Tauri UI under a virtual X display
+      - name: Launch the native GPUI UI under a virtual X display
         shell: bash
         run: |
           set +e
