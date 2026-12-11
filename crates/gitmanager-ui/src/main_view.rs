@@ -812,13 +812,13 @@ impl MainView {
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(if task.is_some() { rgb(0x1769aa) } else { rgb(0x687586) })
+                                .text_color(if task.is_some() { rgb(0x62a7e8) } else if self.theme_dark { rgb(0xa4afbd) } else { rgb(0x687586) })
                                 .child(activity),
                         )
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(0x7b8492))
+                                .text_color(if self.theme_dark { rgb(0xa4afbd) } else { rgb(0x7b8492) })
                                 .child(format!("{} · {} changed · {}", repository.current_branch, repository.dirty_files_count, if repository.has_remote { "Remote" } else { "Local" })),
                         ),
                 );
@@ -846,11 +846,11 @@ impl MainView {
                         .v_flex()
                         .gap_2()
                         .p_3()
-                        .bg(rgb(0xffffff))
+                        .bg(if self.theme_dark { rgb(0x2b323c) } else { rgb(0xffffff) })
                         .border_1()
                         .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xe0e5ec) })
-                        .child(div().h_3().w_32().bg(rgb(0xe9edf2)))
-                        .child(div().h_2().w_48().bg(rgb(0xf0f2f5))),
+                        .child(div().h_3().w_32().bg(if self.theme_dark { rgb(0x3b434e) } else { rgb(0xe9edf2) }))
+                        .child(div().h_2().w_48().bg(if self.theme_dark { rgb(0x333b45) } else { rgb(0xf0f2f5) })),
                 );
             }
         } else {
