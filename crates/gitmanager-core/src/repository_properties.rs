@@ -309,6 +309,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
         }
     }
     history.sort_by_key(|point| point.timestamp);
+    rename_events.sort_by_key(|event| event.commit.timestamp);
     let first_git_commit = history.first().cloned();
     let last_git_commit = history.last().cloned();
     let historical_unique_blob_bytes = if tracked {
