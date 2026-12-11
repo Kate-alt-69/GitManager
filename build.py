@@ -2223,199 +2223,6 @@ def resolve_rust_target_triple(toolchain_arg: str) -> str:
 
 
 
-WORKSPACE_BUILD_CACHE_SCHEMA = 2
-
-
-def workspace_build_input_files(project_root: Path) -> List[Path]:
-    """Return every repository-local input that can affect workspace Rust outputs."""
-    files = set()
-    for relative in ("Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml"):
-        path = project_root / relative
-        if path.is_file():
-            files.add(path)
-
-    excluded_directories = {".git", ".cache", "__pycache__", "node_modules", "target"}
-    for source_root_name in ("src-tauri", "crates"):
-        source_root = project_root / source_root_name
-        if not source_root.is_dir():
-            continue
-        for path in source_root.rglob("*"):
-            relative = path.relative_to(source_root)
-            if any(part in excluded_directories for part in relative.parts):
-                continue
-            # Sidecars are generated build outputs, not Rust source inputs.
-            if source_root_name == "src-tauri" and relative.parts and relative.parts[0] == "binaries":
-                continue
-            if path.is_file():
-                files.add(path)
-
-    project_cargo_config = project_root / ".cargo"
-    if project_cargo_config.is_dir():
-        for path in project_cargo_config.rglob("*"):
-            if path.is_file() and path.name in {"config", "config.toml"}:
-                files.add(path)
-
-    cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
-    for config_name in ("config", "config.toml"):
-        path = cargo_home / config_name
-        if path.is_file():
-            files.add(path)
-
-    return sorted(files, key=lambda path: str(path.resolve()).replace("\\", "/"))
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def workspace_build_fingerprint(
-    project_root: Path,
-    target_triple: str,
-    profile: str,
-    toolchain_arg: str,
-) -> Tuple[str, List[Path]]:
-    """Fingerprint Rust sources, manifests, compiler, target, profile and build flags."""
-    inputs = workspace_build_input_files(project_root)
-    digest = hashlib.sha256()
-    digest.update(f"gitmanager-workspace-build-cache:{WORKSPACE_BUILD_CACHE_SCHEMA}\n".encode("utf-8"))
-    build_identity = {
-        "target": target_triple,
-        "profile": profile,
-        "toolchain_arg": toolchain_arg,
-        "cargo_target_dir": str(cargo_target_root(project_root).resolve()),
-        "environment": {
-            key: value
-            for key, value in sorted(os.environ.items())
-            if key.startswith(("CARGO_", "RUST")) or key == "GITMANAGER_BUILD_SHA"
-            or key in {
-                "CC", "CXX", "AR", "LINKER", "PATH", "LIB", "INCLUDE",
-                "VCToolsInstallDir", "WindowsSdkDir", "SDKROOT",
-                "MACOSX_DEPLOYMENT_TARGET", "CFLAGS", "CXXFLAGS", "LDFLAGS",
-                "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR",
-            }
-        },
-    }
-
-    cargo_command = ["cargo"]
-    if toolchain_arg:
-        cargo_command.append(toolchain_arg)
-    cargo_command.append("--version")
-    cargo_code, cargo_version, cargo_error = run_capture(cargo_command)
-    if cargo_code != 0 or not cargo_version.strip():
-        raise RuntimeError(f"Could not identify the selected Cargo toolchain: {cargo_error.strip()}")
-
-    if toolchain_arg.startswith("+") and shutil.which("rustup"):
-        rustc_command = ["rustup", "run", toolchain_arg[1:], "rustc", "--version", "--verbose"]
-    else:
-        rustc_command = ["rustc", "--version", "--verbose"]
-    rustc_code, rustc_version, rustc_error = run_capture(rustc_command)
-    if rustc_code != 0 or not rustc_version.strip():
-        raise RuntimeError(f"Could not identify the selected Rust compiler: {rustc_error.strip()}")
-
-    digest.update(json.dumps(build_identity, sort_keys=True, separators=(",", ":")).encode("utf-8"))
-    digest.update(b"\0cargo\0")
-    digest.update(cargo_version.strip().encode("utf-8"))
-    digest.update(b"\0rustc\0")
-    digest.update(rustc_version.strip().encode("utf-8"))
-
-    for path in inputs:
-        try:
-            relative = path.relative_to(project_root).as_posix()
-        except ValueError:
-            relative = "@external/" + path.resolve().as_posix()
-        digest.update(b"\0file\0")
-        digest.update(relative.encode("utf-8", errors="surrogateescape"))
-        digest.update(b"\0")
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-
-    return digest.hexdigest(), inputs
-
-
-def workspace_build_cache_path(
-    project_root: Path,
-    target_triple: str,
-    profile: str,
-) -> Path:
-    target_dir = cargo_target_root(project_root)
-    safe_target = re.sub(r"[^A-Za-z0-9_.-]+", "_", target_triple)
-    return target_dir / ".gitmanager-build-cache" / f"workspace-{safe_target}-{profile}.json"
-
-
-def workspace_build_cache_matches(
-    cache_path: Path,
-    fingerprint: str,
-    artifacts: List[Tuple[Path, str]],
-) -> bool:
-    """Accept a cache hit only when every expected output still matches its recorded digest."""
-    try:
-        cache = json.loads(cache_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return False
-    if (
-        not isinstance(cache, dict)
-        or cache.get("schema") != WORKSPACE_BUILD_CACHE_SCHEMA
-        or cache.get("fingerprint") != fingerprint
-        or not isinstance(cache.get("artifacts"), dict)
-    ):
-        return False
-
-    recorded = cache["artifacts"]
-    for artifact_path, artifact_name in artifacts:
-        entry = recorded.get(artifact_name)
-        if not isinstance(entry, dict) or not artifact_path.is_file():
-            return False
-        try:
-            if artifact_path.stat().st_size <= 0:
-                return False
-            if entry.get("size") != artifact_path.stat().st_size:
-                return False
-            if entry.get("sha256") != file_sha256(artifact_path):
-                return False
-        except OSError:
-            return False
-    return True
-
-
-def write_workspace_build_cache(
-    cache_path: Path,
-    fingerprint: str,
-    artifacts: List[Tuple[Path, str]],
-    target_triple: str,
-    profile: str,
-) -> None:
-    """Atomically persist the inputs and output digests after a successful Cargo build."""
-    recorded = {}
-    for artifact_path, artifact_name in artifacts:
-        recorded[artifact_name] = {
-            "size": artifact_path.stat().st_size,
-            "sha256": file_sha256(artifact_path),
-        }
-    cache = {
-        "schema": WORKSPACE_BUILD_CACHE_SCHEMA,
-        "target": target_triple,
-        "profile": profile,
-        "fingerprint": fingerprint,
-        "artifacts": recorded,
-    }
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = cache_path.with_name(
-        f"{cache_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    )
-    try:
-        temporary.write_text(json.dumps(cache, indent=2) + "\n", encoding="utf-8")
-        os.replace(temporary, cache_path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-
-
 @tracked_work("Sidecar build and staging")
 def build_gitm_sidecar(
     project_root: Path,
@@ -2489,73 +2296,80 @@ def build_gitm_sidecar(
             log_err(f"Could not prepare Tauri sidecar placeholders: {error}")
             return 1
 
-    try:
-        fingerprint, _ = workspace_build_fingerprint(
-            project_root, binary_triple, profile, toolchain_arg
-        )
-    except (OSError, RuntimeError) as error:
-        fingerprint = None
-        log_warn(f"Rust build cache could not be validated; compiling normally: {error}")
-
-    cache_path = workspace_build_cache_path(project_root, binary_triple, profile)
     force_rebuild = os.environ.get("GITMANAGER_FORCE_RUST_BUILD", "").strip().lower() in {
         "1", "true", "yes", "on"
     }
-    cache_hit = False
-    if fingerprint and not force_rebuild:
-        # Only reuse outputs accompanied by a cache manifest created after a
-        # successful build with this exact commit identity. Untracked Cargo
-        # outputs may contain sidecars compiled from a different Git revision.
-        cache_hit = workspace_build_cache_matches(cache_path, fingerprint, artifacts)
+
+    command = ["cargo"]
+    if toolchain_arg:
+        command.append(toolchain_arg)
 
     if force_rebuild:
-        log_info("Forced Rust rebuild requested; ignoring the workspace build cache.")
-    elif cache_hit:
-        log_ok(
-            f"Verified Rust workspace cache hit for {binary_triple} ({profile}); "
-            "skipping Cargo compilation."
-        )
-    else:
-        command = ["cargo"]
-        if toolchain_arg:
-            command.append(toolchain_arg)
-        command.extend(["build"])
-        if ui_backend == "gpui":
-            command.extend([
-                "-p", "gitmanager-ui",
-                "-p", "gitm-cli",
-                "-p", "gitmanager-setup",
-                "-p", "crash-helper",
-                "-p", "gitmanager-server",
-                "--bins",
-            ])
-        else:
-            command.extend(["--workspace", "--lib", "--bins"])
+        clean_command = list(command)
+        clean_command.extend(["clean"])
         if target_triple:
-            command.extend(["--target", target_triple])
-        if release:
-            command.append("--release")
-
-        log_info(
-            "Compiling the GPUI application and its runtime sidecars."
-            if ui_backend == "gpui"
-            else "Compiling the Tauri application workspace and its runtime sidecars."
-        )
-        result = run_command(
-            command,
+            clean_command.extend(["--target", target_triple])
+        if ui_backend == "gpui":
+            for package in (
+                "gitmanager-ui",
+                "gitm-cli",
+                "gitmanager-setup",
+                "crash-helper",
+                "gitmanager-server",
+            ):
+                clean_command.extend(["-p", package])
+        else:
+            clean_command.extend(["--workspace"])
+        log_info("Forced Rust rebuild requested; cleaning selected Cargo package outputs first.")
+        clean_result = run_command(
+            clean_command,
             cwd=project_root,
-            work=f"Build workspace ({binary_triple})",
+            work=f"Clean workspace ({binary_triple})",
             progress="1/1",
         )
-        if result != 0:
-            for placeholder in placeholders:
-                try:
-                    placeholder.unlink(missing_ok=True)
-                except OSError as error:
-                    log_warn(f"Could not remove temporary sidecar placeholder {placeholder}: {error}")
-            return result
+        if clean_result != 0:
+            log_err("Could not clean Cargo outputs before the forced rebuild.")
+            return clean_result
 
-        missing = [
+    command.append("build")
+    if ui_backend == "gpui":
+        command.extend([
+            "-p", "gitmanager-ui",
+            "-p", "gitm-cli",
+            "-p", "gitmanager-setup",
+            "-p", "crash-helper",
+            "-p", "gitmanager-server",
+            "--bins",
+        ])
+    else:
+        command.extend(["--workspace", "--lib", "--bins"])
+    if target_triple:
+        command.extend(["--target", target_triple])
+    if release:
+        command.append("--release")
+
+    log_info(
+        "Running Cargo for the GPUI application and its runtime sidecars; "
+        "Cargo's own incremental build cache is used."
+        if ui_backend == "gpui"
+        else "Running Cargo for the Tauri application workspace and its runtime sidecars; "
+        "Cargo's own incremental build cache is used."
+    )
+    result = run_command(
+        command,
+        cwd=project_root,
+        work=f"Build workspace ({binary_triple})",
+        progress="1/1",
+    )
+    if result != 0:
+        for placeholder in placeholders:
+            try:
+                placeholder.unlink(missing_ok=True)
+            except OSError as error:
+                log_warn(f"Could not remove temporary sidecar placeholder {placeholder}: {error}")
+        return result
+
+    missing = [
             str(source)
             for source, _ in artifacts
             if not source.is_file() or source.stat().st_size == 0
