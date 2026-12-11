@@ -598,6 +598,7 @@ enum ServiceCommand {
         source: String,
         branch: Option<String>,
     },
+    GetRepositoryItemProperties { repo_path: String, relative_path: String },
     ReadRepositoryFile {
         repo_path: String,
         relative_path: String,
@@ -1347,6 +1348,15 @@ fn list_repository_files(
 }
 
 #[cfg(feature = "repository-data")]
+fn get_repository_item_properties(state: &ServiceState, repo_path: String, relative_path: String) -> ServiceResponse {
+    repository_data_response(
+        state,
+        "Repository item properties",
+        gitmanager_core::repository_properties::inspect_repository_item(&repo_path, &relative_path),
+    )
+}
+
+#[cfg(feature = "repository-data")]
 fn read_repository_file(
     state: &ServiceState,
     repo_path: String,
@@ -1997,6 +2007,11 @@ fn list_repository_files(
 }
 
 #[cfg(not(feature = "repository-data"))]
+fn get_repository_item_properties(state: &ServiceState, _: String, _: String) -> ServiceResponse {
+    service_data_unavailable(state)
+}
+
+#[cfg(not(feature = "repository-data"))]
 fn read_repository_file(
     state: &ServiceState,
     _repo_path: String,
@@ -2217,6 +2232,10 @@ fn dispatch_service_request_frame(
                     with_repository_read_lock(&lock_path, || list_repository_files(
                         state, repo_path, relative_path, source, branch,
                     ))
+                }
+                ServiceCommand::GetRepositoryItemProperties { repo_path, relative_path } => {
+                    let lock_path = repo_path.clone();
+                    with_repository_read_lock(&lock_path, || get_repository_item_properties(state, repo_path, relative_path))
                 }
                 ServiceCommand::ReadRepositoryFile {
                     repo_path, relative_path, source, branch,
@@ -3021,6 +3040,13 @@ pub fn load_service_repository_files(
             branch,
         },
         "repository directory",
+    )
+}
+
+pub fn load_service_repository_item_properties(repo_path: String, relative_path: String) -> Result<serde_json::Value, String> {
+    service_response_data(
+        ServiceCommand::GetRepositoryItemProperties { repo_path, relative_path },
+        "repository item properties",
     )
 }
 
