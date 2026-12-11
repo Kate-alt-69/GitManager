@@ -256,22 +256,13 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         )[0]
         self.assertIn("spawn_blocking(crash_helper::request_service_status)", status_command)
 
-    def test_ui_watchdog_heartbeat_runs_on_the_webview_event_loop(self):
-        runtime = (ROOT / "frontend" / "lib" / "runtime-bridge.tsx").read_text(encoding="utf-8")
-        app = (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
-
-        runtime_bridge = runtime.split("export function GitManagerRuntime(", 1)[1]
-        self.assertIn("useGitManager();", runtime_bridge)
-        self.assertIn('invoke("report_ui_heartbeat")', runtime_bridge)
-        self.assertIn("window.setInterval(reportHeartbeat, 3000)", runtime_bridge)
-        self.assertIn("window.clearInterval(heartbeat)", runtime_bridge)
-
-        heartbeat_command = app.split("async fn report_ui_heartbeat", 1)[1].split(
-            "fn resume_background_service", 1
-        )[0]
-        self.assertIn("spawn_blocking(crash_helper::report_ui_heartbeat_from_env)", heartbeat_command)
-        self.assertNotIn("gitmanager-native-supervisor-heartbeat", app)
-        self.assertIn("frozen WebView cannot keep the watchdog falsely healthy", app)
+    def test_ui_watchdog_heartbeat_runs_in_the_native_gpui_process(self):
+        ui = (ROOT / "crates" / "gitmanager-ui" / "src" / "main.rs").read_text(encoding="utf-8")
+        self.assertIn("gitmanager-ui-heartbeat", ui)
+        self.assertIn("crash_helper::report_ui_heartbeat_from_env()", ui)
+        self.assertIn("Duration::from_secs(3)", ui)
+        self.assertIn("crash_helper::report_ui_shutdown_from_env()", ui)
+        self.assertNotIn("frontend/lib/runtime-bridge.tsx", ui)
 
     def test_service_diagnostics_include_crash_helper_incident_history(self):
         helper = (ROOT / "crates" / "crash-helper" / "src" / "lib.rs").read_text(encoding="utf-8")
@@ -369,10 +360,12 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('"--default-branch=stable"', source)
         self.assertIn('str(repo), str(bundle), APP_ID, "stable"', source)
 
-    def test_flatpak_stream_builds_only_the_deb_bundle(self):
+    def test_gpui_build_rejects_store_bundle_until_native_packaging_is_wired(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
-        self.assertIn('bundle_formats="deb"', source)
-        self.assertIn('cmd.extend(["--bundles", bundle_formats])', source)
+        main = source.split("def main() -> int:", 1)[1]
+        self.assertIn('if args.mode == "build" and args.store_target:', main)
+        self.assertIn("GPUI store packaging is not wired yet.", main)
+        self.assertIn('choices=["gpui"]', main)
 
     def test_flatpak_is_limited_to_runtime_architectures_and_checks_deb_arch(self):
         build_source = (ROOT / "build.py").read_text(encoding="utf-8")
@@ -387,13 +380,14 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertNotIn("dispatch_build_matrix", source)
         self.assertNotIn("dispatch_store_build", source)
 
-    def test_windows_installer_build_invokes_mpdev_for_both_formats(self):
+    def test_gpui_build_rejects_installer_until_native_packaging_is_wired(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
-        self.assertIn("build_master_packager_installers(project_root, manifest)", source)
-        self.assertIn("prepare_master_packager_manifest(project_root)", source)
-        self.assertIn('command.extend(["tauri", "bundle", "--target", target.triple])', source)
-        self.assertIn('package_config["outputTypes"] = ["msi", "msix"]', source)
-        self.assertIn("MPDEV is the required", source)
+        main = source.split("def main() -> int:", 1)[1]
+        runner = source.split("def run_build_or_dev(", 1)[1].split('@tracked_work("Build command")', 1)[0]
+        self.assertIn('if args.mode == "build" and args.build_type == "installer":', main)
+        self.assertIn("The native GPUI installer pipeline is not wired yet.", main)
+        self.assertIn("GPUI installer packaging is not wired yet.", runner)
+        self.assertIn('"-p", "gitmanager-ui"', source)
 
     def test_gpui_build_is_package_scoped_and_builds_all_runtime_binaries(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
