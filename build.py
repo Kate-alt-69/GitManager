@@ -2356,7 +2356,6 @@ def build_gitm_sidecar(
         command.extend([
             "-p", "gitmanager-ui",
             "-p", "gitm-cli",
-            "-p", "gitmanager-setup",
             "-p", "crash-helper",
             "-p", "gitmanager-server",
             "--bins",
@@ -3071,7 +3070,7 @@ def run_build_or_dev(
             command.append(toolchain_arg)
         command.extend([
             "check", "-p", "gitmanager-ui", "-p", "gitm-cli",
-            "-p", "gitmanager-setup", "-p", "crash-helper",
+            "-p", "crash-helper",
             "-p", "gitmanager-server",
         ])
         return run_command(command, cwd=project_root, work="GPUI cargo check", progress="1/1")
