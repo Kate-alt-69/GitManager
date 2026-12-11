@@ -77,7 +77,10 @@ pub struct MainView {
 impl MainView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
-        let observer = cx.observe(&workspace, |this, _store, cx| {
+        let observer = cx.observe(&workspace, |this, store, cx| {
+            if let Some(snapshot) = store.read(cx).snapshot.as_ref() {
+                this.theme_dark = snapshot.preferences.theme_mode == "dark";
+            }
             if this.loaded_repo_path.is_none() {
                 if let Some(path) = this.workspace.read(cx).snapshot.as_ref()
                     .and_then(|snapshot| snapshot.repositories.repositories.first())
@@ -793,9 +796,9 @@ impl MainView {
                         .v_flex()
                         .gap_1()
                         .p_2()
-                        .bg(rgb(0xffffff))
+                        .bg(if self.theme_dark { rgb(0x2b323c) } else { rgb(0xffffff) })
                         .border_1()
-                        .border_color(if selected { rgb(0x8bb8e8) } else { rgb(0xd8dee8) })
+                        .border_color(if selected { rgb(0x4f83b8) } else if self.theme_dark { rgb(0x424b58) } else { rgb(0xd8dee8) })
                         .child(
                             Button::new(("repository", element_key(&repository.id)))
                                 .label(label)
@@ -845,7 +848,7 @@ impl MainView {
                         .p_3()
                         .bg(rgb(0xffffff))
                         .border_1()
-                        .border_color(rgb(0xe0e5ec))
+                        .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xe0e5ec) })
                         .child(div().h_3().w_32().bg(rgb(0xe9edf2)))
                         .child(div().h_2().w_48().bg(rgb(0xf0f2f5))),
                 );
@@ -976,7 +979,7 @@ impl MainView {
                             .p_4()
                             .bg(rgb(0xffffff))
                             .border_1()
-                            .border_color(rgb(0xd9e0e8))
+                            .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xd9e0e8) })
                             .child(detail_view),
                     ),
             )
@@ -1335,9 +1338,9 @@ impl Render for MainView {
                             .gap_1()
                             .p_2()
                             .border_b_1()
-                            .border_color(rgb(0xe5e9ef))
+                            .border_color(if self.theme_dark { rgb(0x424b58) } else { rgb(0xe5e9ef) })
                             .child(div().font_medium().child(notification.title.clone()))
-                            .child(div().text_sm().text_color(rgb(0x536174)).child(notification.body.clone()))
+                            .child(div().text_sm().text_color(if self.theme_dark { rgb(0xb6c0ce) } else { rgb(0x536174) }).child(notification.body.clone()))
                             .child(
                                 h_flex()
                                     .justify_end()
@@ -1352,7 +1355,7 @@ impl Render for MainView {
                     );
                 }
                 if snapshot.notifications.is_empty() {
-                    notification_panel = notification_panel.child(div().text_sm().text_color(rgb(0x687586)).child("You're all caught up."));
+                    notification_panel = notification_panel.child(div().text_sm().text_color(if self.theme_dark { rgb(0xa4afbd) } else { rgb(0x687586) }).child("You're all caught up."));
                 }
             } else {
                 notification_panel = notification_panel.child(div().text_sm().child("Notifications are unavailable until the server connects."));
