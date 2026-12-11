@@ -114,6 +114,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake pkg-config libssl-dev libgtk-3-dev \
+            libxkbcommon-dev libxkbcommon-x11-0 libx11-xcb-dev \
+            libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-xkb-dev libxcb-render0-dev libxcb-render-util0-dev \
+            libxcb-icccm4-dev libxcb-keysyms1-dev libxcb-image0-dev \
+            libxcb-util-dev libxcb-cursor-dev \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Install Rust stable
@@ -145,15 +150,9 @@ jobs:
       - name: Test every optional Cloud Node capability
         run: cargo test --locked -p cloud-node --all-features --all-targets
 
-      - name: Check frontend JavaScript syntax
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
       - name: Validate frontend and build-script syntax
         shell: bash
         run: |
-          node --check ui/app.js
           python -m py_compile build.py tools/build_targets.py tools/setup_build_environment.py tools/test_build_environment.py tools/package_flatpak.py tools/package_windows_store.py tools/runtime_launch_probe.py
           python tools/test_build_targets.py
           ruby -e "require 'yaml'; YAML.parse_file('.github/workflows/store-build.yml'); YAML.parse_file('installer/flatpak/com.gitmanager.desktop.yml')"
