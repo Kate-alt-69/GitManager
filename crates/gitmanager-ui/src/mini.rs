@@ -359,6 +359,9 @@ impl Render for MiniSurface {
                         "properties-tab-history" => PropertiesTab::History,
                         _ => PropertiesTab::General,
                     };
+                    if id == "properties-tab-history" {
+                        this.open_commit_history(cx);
+                    }
                     cx.notify();
                 }))
             };
@@ -402,11 +405,9 @@ impl Render for MiniSurface {
                 }
                 PropertiesTab::History => {
                     panel = panel.child(property_row("Recorded changes", &properties.history.len().to_string()))
-                        .child(Button::new("properties-open-history").label("Open History window")
-                            .on_click(cx.listener(|this, _, _, cx| this.open_commit_history(cx))))
                         .child(property_row("Rename events", if properties.rename_events.is_empty() { "None detected" } else { "Detected in Git history" }))
                         .child(div().text_xs().text_color(cx.theme().muted_foreground)
-                            .child("The separate History window keeps the fixed Properties panel uncluttered."));
+                            .child("Commit history opens in a separate, larger Mini window."));
                 }
             }
             if properties.history_truncated {
