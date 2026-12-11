@@ -53,7 +53,7 @@ fn safe_relative_path(value: &str) -> Result<PathBuf, String> {
     }
     for component in path.components() {
         match component {
-            Component::Normal(part) if part != ".git" => {}
+            Component::Normal(part) if !part.to_string_lossy().eq_ignore_ascii_case(".git") => {}
             _ => return Err("The selected path is not a valid repository-relative path.".into()),
         }
     }
@@ -139,7 +139,7 @@ fn filesystem_size(path: &Path, is_directory: bool) -> Result<(u64, Option<i64>)
         let metadata = fs::symlink_metadata(path)
             .map_err(|error| format!("Could not inspect the selected item: {error}"))?;
         if metadata.file_type().is_symlink() {
-            return Ok((0, modified_unix(metadata.modified().ok())));
+            return Ok((metadata.len(), modified_unix(metadata.modified().ok())));
         }
         return Ok((metadata.len(), modified_unix(metadata.modified().ok())));
     }
@@ -270,6 +270,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
             let mut diff = repo.diff_tree_to_tree(Some(&parent_tree), Some(&tree), None)
                 .map_err(|error| format!("Could not compare Git history: {error}"))?;
             let mut find_options = git2::DiffFindOptions::new();
+            find_options.renames(true);
             let _ = diff.find_similar(Some(&mut find_options));
             for delta in diff.deltas() {
                 if delta.status() == git2::Delta::Renamed {
