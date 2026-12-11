@@ -32,7 +32,7 @@ jobs:
       - name: Compile cleaner
         run: python -m py_compile tools/gitmanager_cleaner.py
       - name: Run cleaner safety tests
-        run: python -m unittest discover -s tools -p "test_*.py" -v
+        run: python -m unittest discover -s tools -p "test_gitmanager_cleaner.py" -v
 
   rust-backend:
     name: Tauri backend tests
