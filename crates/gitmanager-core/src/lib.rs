@@ -15,6 +15,8 @@ pub mod repository_browser;
 #[cfg(feature = "git-engine")]
 pub mod repository_workspace;
 #[cfg(feature = "git-engine")]
+pub mod repository_properties;
+#[cfg(feature = "git-engine")]
 pub mod repository_preferences;
 #[cfg(feature = "scan-engine")]
 pub mod scanner;
