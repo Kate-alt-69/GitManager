@@ -16,6 +16,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{AppContext as _, Styled as _, *};
 use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
 
 fn format_bytes_for_ui(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -67,6 +68,11 @@ pub struct MainView {
     page: Page,
     notifications_open: bool,
     theme_dark: bool,
+    setup_root: Option<PathBuf>,
+    setup_error: Option<String>,
+    setup_include_hidden: bool,
+    setup_index_dependencies: bool,
+    setup_show_dependencies: bool,
     selected_repo_id: Option<String>,
     repository_filter: Entity<InputState>,
     commit_message: Entity<InputState>,
@@ -132,6 +138,11 @@ impl MainView {
             page: Page::Repositories,
             notifications_open: false,
             theme_dark: workspace.read(cx).snapshot.as_ref().map(|snapshot| snapshot.preferences.theme_mode == "dark").unwrap_or(false),
+            setup_root: None,
+            setup_error: None,
+            setup_include_hidden: false,
+            setup_index_dependencies: true,
+            setup_show_dependencies: true,
             selected_repo_id: None,
             repository_filter,
             commit_message,
@@ -1331,6 +1342,139 @@ impl MainView {
         false
     }
 
+
+    fn pick_setup_root(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose the folder containing your repositories".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Some(paths)) => {
+                        this.setup_root = paths.into_iter().next();
+                        this.setup_error = None;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        this.setup_error = Some(format!("Could not open the folder picker: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn finish_first_run(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) {
+        let Some(root) = self.setup_root.clone() else {
+            self.setup_error = Some("Choose your repository folder before continuing.".to_string());
+            cx.notify();
+            return;
+        };
+        let canonical_root = match std::fs::canonicalize(&root) {
+            Ok(path) if path.is_dir() => path,
+            Ok(_) => {
+                self.setup_error = Some("The selected path is not a directory.".to_string());
+                cx.notify();
+                return;
+            }
+            Err(error) => {
+                self.setup_error = Some(format!("The selected folder is unavailable: {error}"));
+                cx.notify();
+                return;
+            }
+        };
+
+        let mut preferences = store.snapshot.as_ref()
+            .map(|snapshot| snapshot.preferences.clone())
+            .unwrap_or_default();
+        preferences.scan_roots = vec![canonical_root.to_string_lossy().to_string()];
+        preferences.include_hidden_dirs = self.setup_include_hidden;
+        preferences.index_dependency_repositories = self.setup_index_dependencies;
+        preferences.show_dependency_repositories = self.setup_show_dependencies;
+        preferences.first_run_complete = true;
+
+        self.setup_error = None;
+        self.run_action("Preparing GitManager and starting repository indexing…", move || {
+            GitManagerServer::save_preferences(preferences)?;
+            GitManagerServer::request_scan()?;
+            Ok("Setup complete. Repository indexing has been requested.".to_string())
+        }, cx);
+    }
+
+    fn render_first_run_setup(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
+        let selected_root = self.setup_root.as_ref()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_else(|| "No folder selected".to_string());
+        let mut panel = div()
+            .w_full()
+            .max_w(px(720.))
+            .v_flex()
+            .gap_4()
+            .p_6()
+            .bg(cx.theme().surface)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(div().text_xl().font_semibold().child("Set up GitManager"))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground)
+                .child("Choose the parent folder that contains your Git repositories. GitManager will index repositories beneath this folder; it will not move or modify your projects during setup."))
+            .child(div().font_medium().child("1. Repository folder"))
+            .child(
+                h_flex().items_center().gap_2()
+                    .child(div().flex_1().min_w_0().p_3().border_1().border_color(cx.theme().border)
+                        .child(selected_root))
+                    .child(Button::new("setup-pick-root").label("Choose folder")
+                        .on_click(cx.listener(|this, _, _, cx| this.pick_setup_root(cx)))),
+            )
+            .child(div().font_medium().child("2. Indexing options"))
+            .child(Switch::new("setup-index-hidden")
+                .label("Include hidden folders")
+                .checked(self.setup_include_hidden)
+                .on_change(cx.listener(|this, value, _, cx| {
+                    this.setup_include_hidden = *value;
+                    cx.notify();
+                })))
+            .child(Switch::new("setup-index-dependencies")
+                .label("Index nested dependency repositories")
+                .checked(self.setup_index_dependencies)
+                .on_change(cx.listener(|this, value, _, cx| {
+                    this.setup_index_dependencies = *value;
+                    cx.notify();
+                })))
+            .child(Switch::new("setup-show-dependencies")
+                .label("Show dependency repositories in the workspace")
+                .checked(self.setup_show_dependencies)
+                .on_change(cx.listener(|this, value, _, cx| {
+                    this.setup_show_dependencies = *value;
+                    cx.notify();
+                })));
+
+        if let Some(error) = &self.setup_error {
+            panel = panel.child(div().text_sm().text_color(cx.theme().danger).child(error.clone()));
+        }
+        if store.loading {
+            panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground)
+                .child("Preparing your settings…"));
+        }
+        panel = panel.child(
+            h_flex().justify_end()
+                .child(Button::new("setup-finish")
+                    .label("Finish setup")
+                    .disabled(self.setup_root.is_none() || store.loading)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let store = this.workspace.read(cx).clone();
+                        this.finish_first_run(&store, cx);
+                    }))),
+        );
+
+        div().size_full().flex().items_center().justify_center()
+            .p_6().bg(cx.theme().background).text_color(cx.theme().foreground)
+            .child(panel)
+    }
+
     fn render_settings(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
         let preferences = store.snapshot.as_ref()
             .map(|snapshot| snapshot.preferences.clone())
@@ -1461,6 +1605,9 @@ impl MainView {
 impl Render for MainView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.workspace.read(cx).clone();
+        if store.snapshot.as_ref().is_some_and(|snapshot| !snapshot.preferences.first_run_complete) {
+            return self.render_first_run_setup(&store, cx);
+        }
         let navigation = v_flex()
             .w_56()
             .h_full()
