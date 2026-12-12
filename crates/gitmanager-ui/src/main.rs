@@ -1,4 +1,4 @@
-use gitmanager_ui::{main_view::MainView, mini::MiniSurface, mini_config::{MiniLaunchConfig, MiniSize}, server::{GitManagerServer, WorkspaceHandle, WorkspaceStore}};
+use gitmanager_ui::{main_view::{ActiveMainWindow, MainView}, mini::MiniSurface, mini_config::{MiniLaunchConfig, MiniSize}, server::{GitManagerServer, WorkspaceHandle, WorkspaceStore}};
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::{AppContext as _, *};
 use std::ffi::OsString;
@@ -114,6 +114,7 @@ fn main() {
             );
             let workspace = cx.new(|_| WorkspaceStore::default());
             cx.set_global(WorkspaceHandle(workspace));
+            cx.set_global(ActiveMainWindow::default());
 
             if mini_mode {
                 let config = mini_config.expect("Mini mode requires a parsed launch configuration");

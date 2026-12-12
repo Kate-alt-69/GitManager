@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::process_utils;
 
 /// Supported TaskManager operation kinds executed inside per-repo serialized lanes.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskKind {
@@ -175,6 +176,39 @@ fn manager() -> &'static Arc<TaskManagerState> {
 		})
 	})
 }
+
+#[cfg(feature = "core-service")]
+fn log_task_activity(
+	kind: &str,
+	status: &str,
+	repo_name: &str,
+	disk_path: &str,
+	title: &str,
+	summary: &str,
+	details: Option<String>,
+) {
+	let _ = gitmanager_core::activity_log::record_activity(
+		kind,
+		status,
+		repo_name,
+		Some(disk_path.to_string()),
+		title,
+		summary,
+		details,
+		None,
+	);
+}
+
+#[cfg(not(feature = "core-service"))]
+fn log_task_activity(
+	_kind: &str,
+	_status: &str,
+	_repo_name: &str,
+	_disk_path: &str,
+	_title: &str,
+	_summary: &str,
+	_details: Option<String>,
+) {}
 
 fn now_epoch() -> u64 {
 	SystemTime::now()
@@ -419,6 +453,7 @@ fn ensure_clean_worktree(repo_path: &Path) -> Result<(), String> {
 	Ok(())
 }
 
+#[allow(dead_code)]
 fn restore_exact_stash(repo_path: &Path, stash_oid: &str) -> Result<String, String> {
 	ensure_clean_worktree(repo_path)?;
 	stash_position(repo_path, stash_oid)?
@@ -526,6 +561,19 @@ fn spawn_lane_worker_if_idle(repo_key: String) {
 
 			let Some(task) = next_task else { break };
 			let (ok, summary, metadata) = execute_single_task(&repo_key, &task);
+			let detail_text = format!(
+				"Command: {}\nPath: {}\nResult: {}",
+				task.command_preview, task.disk_path, summary
+			);
+			log_task_activity(
+				&task.kind,
+				if ok { "completed" } else { "failed" },
+				&task.repo_name,
+				&task.disk_path,
+				&task.title,
+				&summary,
+				Some(detail_text),
+			);
 
 			// Remove finished task from active lane and append to history.
 			{
@@ -835,6 +883,15 @@ pub fn enqueue_repo_task(request: EnqueueTaskRequest) -> Result<u64, String> {
 		},
 	};
 
+	log_task_activity(
+		&item.kind,
+		"queued",
+		&item.repo_name,
+		&item.disk_path,
+		&item.title,
+		&format!("Queued ({})", item.command_preview),
+		Some(format!("Task #{}\nCommand: {}\nPath: {}", item.id, item.command_preview, item.disk_path)),
+	);
 	{
 		let mut lanes = mgr.lanes.lock().unwrap_or_else(|p| p.into_inner());
 		lanes.entry(repo_key.clone()).or_default().push(item);

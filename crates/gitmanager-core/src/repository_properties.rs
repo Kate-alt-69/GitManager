@@ -264,7 +264,7 @@ pub fn inspect_repository_item(repo_path: &str, relative_path: &str) -> Result<R
     let mut history = Vec::new();
     let mut rename_events = Vec::new();
     let mut revwalk = repo.revwalk().map_err(|error| format!("Could not read Git history: {error}"))?;
-    revwalk.set_sorting(git2::Sort::TIME | git2::Sort::TOPOLOGICAL);
+    let _ = revwalk.set_sorting(git2::Sort::TIME | git2::Sort::TOPOLOGICAL);
     if let Ok(head) = repo.head().and_then(|head| head.peel_to_commit()) {
         revwalk.push(head.id()).map_err(|error| format!("Could not start Git history: {error}"))?;
     }

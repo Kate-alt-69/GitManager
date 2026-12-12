@@ -50,7 +50,7 @@ impl MiniLaunchConfig {
         let mut info = None;
         let mut target = None;
         let mut target_type = None;
-        let mut size = MiniSize::Resizable { width: 420, height: 460 };
+        let mut size = MiniSize::Fixed { width: 420, height: 540 };
         let mut able_to_maximise = true;
         let mut spawn_location = MiniSpawnLocation::MiddleOfMain;
         let mut saw_fixed_size = false;
@@ -93,13 +93,18 @@ impl MiniLaunchConfig {
 
         let panel = panel.ok_or_else(|| "Mini launch requires --panel=<panel-name>".to_string())?;
         let target = target.ok_or_else(|| "Mini launch requires --target=path:<path> or --target=repo:<owner/name>".to_string())?;
-        if panel != "properties" {
-            return Err(format!("Mini panel '{panel}' is not registered yet. Available panel: properties."));
+        if panel != "properties" && panel != "file" && panel != "commit-viewer-mini" && panel != "commit" {
+            return Err(format!("Mini panel '{panel}' is not registered yet. Available panels: properties, file, commit-viewer-mini."));
         }
         if let Some(info_name) = &info {
             if info_name != "properties.open" {
                 return Err(format!("Mini info provider '{info_name}' is not registered for the properties panel."));
             }
+        }
+        if panel == "file" && !saw_fixed_size && !saw_set_size {
+            size = MiniSize::Resizable { width: 780, height: 580 };
+        } else if (panel == "commit-viewer-mini" || panel == "commit") && !saw_fixed_size && !saw_set_size {
+            size = MiniSize::Resizable { width: 560, height: 440 };
         }
         if let (MiniTarget::Repository(_), Some(MiniTargetType::File | MiniTargetType::Folder)) = (&target, &target_type) {
             return Err("file/folder target types require a path: target, not a repository target.".into());

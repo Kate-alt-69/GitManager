@@ -65,10 +65,10 @@ const UI_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 const UI_RECOVERY_GRACE: Duration = Duration::from_secs(15);
 const SUPERVISOR_POLL: Duration = Duration::from_millis(400);
 const MAX_MESSAGE_BYTES: u64 = 8 * 1024 * 1024;
-pub const SERVICE_PROTOCOL_VERSION: u32 = 7;
+pub const SERVICE_PROTOCOL_VERSION: u32 = 8;
 pub const SERVICE_BUILD_SHA: &str = env!("GITMANAGER_BUILD_SHA");
 const MAX_CONCURRENT_SERVICE_REQUESTS: usize = 32;
-pub const SERVICE_GENERATION: u32 = 8;
+pub const SERVICE_GENERATION: u32 = 9;
 
 // Set only by this process's Status probe. On Windows, the kernel-reported
 // named-pipe server PID remains available even if the peer closes before
@@ -584,6 +584,7 @@ enum ServiceCommand {
     LoadAccounts,
     SaveAccount { payload: serde_json::Value },
     InspectRepository { repo_path: String },
+    Repo { query: serde_json::Value },
     LoadCommitHistory {
         repo_path: String,
         offset: usize,
@@ -1357,6 +1358,14 @@ fn get_repository_item_properties(state: &ServiceState, repo_path: String, relat
 }
 
 #[cfg(feature = "repository-data")]
+fn query_repo(state: &ServiceState, payload: serde_json::Value) -> ServiceResponse {
+	let result = serde_json::from_value::<gitmanager_core::repo_ipc::RepoIpcQuery>(payload)
+		.map_err(|error| format!("Repository IPC query payload is invalid: {error}"))
+		.and_then(|query| gitmanager_core::repo_ipc::execute_repo_ipc_query(&query));
+	repository_data_response(state, "Repository IPC query", result)
+}
+
+#[cfg(feature = "repository-data")]
 fn read_repository_file(
     state: &ServiceState,
     repo_path: String,
@@ -1419,12 +1428,14 @@ fn load_workspace_snapshot(state: &ServiceState) -> ServiceResponse {
         let notifications = gitmanager_core::notification_center::list_notifications()?;
         let preferences = gitmanager_core::load_background_preferences()?;
         let accounts = gitmanager_core::account_store::load_accounts()?;
+        let activity_log = gitmanager_core::activity_log::load_recent_activity(120).unwrap_or_default();
         Ok(serde_json::json!({
             "repositories": repositories,
             "tasks": tasks,
             "notifications": notifications,
             "preferences": preferences,
             "accounts": accounts,
+            "activity_log": activity_log,
         }))
     })();
     repository_data_response(state, "Workspace snapshot", result)
@@ -1554,6 +1565,23 @@ fn save_repository_preferences(
         .and_then(|settings| {
             gitmanager_core::repository_preferences::save_repository_preferences(&repo_path, settings)
         });
+    if result.is_ok() {
+        let repo_label = std::path::Path::new(&repo_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&repo_path)
+            .to_string();
+        let _ = gitmanager_core::activity_log::record_activity(
+            "settings",
+            "completed",
+            &repo_label,
+            Some(repo_path.clone()),
+            format!("Updated settings for {repo_label}"),
+            "Saved repository-specific GitManager preferences".to_string(),
+            Some(format!("Path: {repo_path}\nFile: .git/info/gitmanager-settings.json")),
+            None,
+        );
+    }
     repository_data_response(state, "Saved repository preferences", result)
 }
 
@@ -1914,20 +1942,51 @@ fn prepare_and_pull_repository_update(
     stage_paths: Vec<String>,
     commit_message: String,
 ) -> ServiceResponse {
-    repository_data_response(
-        state,
-        "Pull execution",
-        gitmanager_core::repository_workspace::prepare_and_pull_repository_update(
-            &repo_path,
-            &expected_branch,
-            &expected_local_oid,
-            &expected_remote_oid,
-            &expected_status_token,
-            &mode,
-            &stage_paths,
-            &commit_message,
-        ),
-    )
+    let repo_label = std::path::Path::new(&repo_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&repo_path)
+        .to_string();
+    let result = gitmanager_core::repository_workspace::prepare_and_pull_repository_update(
+        &repo_path,
+        &expected_branch,
+        &expected_local_oid,
+        &expected_remote_oid,
+        &expected_status_token,
+        &mode,
+        &stage_paths,
+        &commit_message,
+    );
+    match &result {
+        Ok(report) => {
+            let _ = gitmanager_core::activity_log::record_activity(
+                "pull",
+                "completed",
+                &repo_label,
+                Some(repo_path.clone()),
+                format!("Pulled {repo_label} ({expected_branch})"),
+                format!("Mode: {mode} · {}", report.message),
+                Some(format!(
+                    "Path: {repo_path}\nBranch: {expected_branch}\nMode: {mode}\nSummary: {}",
+                    report.message
+                )),
+                None,
+            );
+        }
+        Err(error) => {
+            let _ = gitmanager_core::activity_log::record_activity(
+                "pull",
+                "failed",
+                &repo_label,
+                Some(repo_path.clone()),
+                format!("Pull failed for {repo_label}"),
+                error.clone(),
+                Some(format!("Path: {repo_path}\nBranch: {expected_branch}\nError: {error}")),
+                None,
+            );
+        }
+    }
+    repository_data_response(state, "Pull execution", result)
 }
 
 #[cfg(feature = "repository-data")]
@@ -2009,6 +2068,11 @@ fn list_repository_files(
 #[cfg(not(feature = "repository-data"))]
 fn get_repository_item_properties(state: &ServiceState, _: String, _: String) -> ServiceResponse {
     service_data_unavailable(state)
+}
+
+#[cfg(not(feature = "repository-data"))]
+fn query_repo(state: &ServiceState, _payload: serde_json::Value) -> ServiceResponse {
+	service_data_unavailable(state)
 }
 
 #[cfg(not(feature = "repository-data"))]
@@ -2212,6 +2276,19 @@ fn dispatch_service_request_frame(
                 ServiceCommand::InspectRepository { repo_path } => {
                     let lock_path = repo_path.clone();
                     with_repository_read_lock(&lock_path, || load_repository_overview(state, repo_path))
+                }
+                ServiceCommand::Repo { query } => {
+                    let lock_path = query
+                        .get("repoPath")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_string);
+                    if let Some(path) = lock_path {
+                        with_repository_read_lock(&path, || query_repo(state, query))
+                    } else {
+                        query_repo(state, query)
+                    }
                 }
                 ServiceCommand::LoadCommitHistory {
                     repo_path, offset, limit, branch_filter, search_query,
@@ -2991,6 +3068,13 @@ fn service_response_data(command: ServiceCommand, description: &str) -> Result<s
     response.data.ok_or_else(|| format!("The core service returned no {description} payload."))
 }
 
+/// Sends a unified `repo` IPC query (`action: "repo"`) to `gitmanager.server`
+/// to retrieve repository overview, files, file content, commits, authors,
+/// pull requests, GitHub CLI settings, and local Git config settings.
+pub fn service_query_repo(query: serde_json::Value) -> Result<serde_json::Value, String> {
+	service_response_data(ServiceCommand::Repo { query }, "repository IPC query")
+}
+
 pub fn load_service_repository_overview(repo_path: String) -> Result<serde_json::Value, String> {
     service_response_data(
         ServiceCommand::InspectRepository { repo_path },
@@ -3560,6 +3644,7 @@ fn find_crash_helper(current_exe: &Path) -> Option<PathBuf> {
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let triple = host_target_triple();
 
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut directories = vec![
         executable_dir.to_path_buf(),
         executable_dir.join("resources"),
@@ -3621,6 +3706,7 @@ fn find_core_service_executable(application: &Path) -> Option<PathBuf> {
     let executable_dir = application.parent()?;
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let triple = host_target_triple();
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut directories = vec![
         executable_dir.to_path_buf(),
         executable_dir.join("resources"),
@@ -4243,6 +4329,7 @@ impl CoreServiceSupervisor {
                         let lock_path = gitmanager_data_dir()
                             .ok()
                             .map(|directory| directory.join(LOCK_FILE));
+                        #[cfg_attr(not(unix), allow(unused_mut))]
                         let mut lock_released = lock_path.as_deref().is_some_and(|path| {
                             wait_for_exclusive_lock_release(path, Duration::from_secs(4))
                         });
@@ -4921,6 +5008,7 @@ fn run_supervisor(arguments: Vec<std::ffi::OsString>) -> i32 {
     }
 }
 
+#[cfg(any(windows, test))]
 fn windows_process_open_failure_means_running(error_code: u32) -> bool {
     // OpenProcess reports ERROR_INVALID_PARAMETER for a PID that no longer
     // exists. Access denied and other failures remain conservative: they do
@@ -5848,6 +5936,19 @@ mod tests {
         };
         let read_file = serde_json::to_value(read_file).expect("encode repository file read request");
         assert_eq!(read_file["command"]["action"], "read_repository_file");
+        let repo_query = serde_json::to_value(ServiceRequest {
+            token: "test-token".to_string(),
+            command: ServiceCommand::Repo {
+                query: serde_json::json!({
+                    "userName": "kate-alt-69",
+                    "repoName": "GitManager",
+                    "target": "crates/gitmanager-ui",
+                    "getAll": true
+                }),
+            },
+        })
+        .expect("serialize repo IPC command");
+        assert_eq!(repo_query["command"]["action"], "repo");
         assert_eq!(read_file["command"]["relative_path"], "src/main.rs");
     }
 

@@ -224,6 +224,7 @@ fn apply_repository_update_locked(repo_path: &Path) -> Result<String, String> {
     ))
 }
 
+#[allow(dead_code)]
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(bytes.len() * 2);

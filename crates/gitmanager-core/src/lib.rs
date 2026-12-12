@@ -4,9 +4,11 @@
 //! share its repository index, user preferences and notification store.
 
 pub mod account_store;
+pub mod activity_log;
 pub mod account_types;
 pub mod app_preferences;
 pub mod models;
+pub mod repo_ipc;
 pub mod repository_index;
 #[cfg(feature = "git-engine")]
 pub mod git_info;

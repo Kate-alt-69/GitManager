@@ -152,6 +152,24 @@ pub fn refresh() -> Result<String, String> {
                                 previous_repository.pull_requests.iter().find(|old| old.number == pull_request.number),
                                 pull_request,
                             ) {
+                                let _ = gitmanager_core::activity_log::record_activity(
+                                    "pull_request",
+                                    kind,
+                                    &full_name,
+                                    None,
+                                    format!("PR #{}: {}", pull_request.number, pull_request.title),
+                                    format!("Pull request {} on {}", kind, full_name),
+                                    Some(format!(
+                                        "Repository: {}\nPR: #{}\nState: {}\nTitle: {}\nURL: {}\nUpdated: {}",
+                                        full_name,
+                                        pull_request.number,
+                                        kind,
+                                        pull_request.title,
+                                        pull_request.url,
+                                        pull_request.updated_at
+                                    )),
+                                    Some(pull_request.url.clone()),
+                                );
                                 new_events.push(PullRequestEvent {
                                     kind: kind.to_string(),
                                     repository: full_name.clone(),
