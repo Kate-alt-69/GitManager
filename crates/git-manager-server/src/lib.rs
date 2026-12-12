@@ -1,4 +1,4 @@
-//! Standalone headless GitManager data and background service.
+//! Standalone headless GitManager data and background server.
 //!
 //! This crate intentionally has no Tauri or WebView dependency. It hosts
 //! repository discovery, persistent indexing, archive watchers, remote checks,
@@ -15,8 +15,10 @@ pub mod archive {
 }
 
 pub mod process_utils;
+pub mod service_registration;
 pub mod archive_watcher;
 pub mod background_service;
+pub mod pull_request_monitor;
 pub mod watcher_service;
 pub mod windows_scm;
 
@@ -26,7 +28,7 @@ pub fn try_run_as_windows_service() -> bool {
 	windows_scm::try_run_as_windows_service()
 }
 
-/// Runs the standalone background service loop directly in the current session.
+/// Runs the standalone background server loop directly in the current session.
 pub fn run() -> ! {
 	background_service::run()
 }

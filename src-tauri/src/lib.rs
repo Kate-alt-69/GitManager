@@ -1,6 +1,5 @@
 mod actions_cli;
 mod provider_extras;
-mod task_manager;
 mod process_utils;
 pub use gitmanager_core::notification_center;
 pub use gitmanager_core::{AppPreferences, RepositoryPreferences};
@@ -291,6 +290,56 @@ fn remove_flatpak_gitm_cli() -> Result<(), String> {
     }
     fs::remove_file(&path)
         .map_err(|error| format!("Could not remove {}: {error}", path.display()))
+}
+
+#[tauri::command]
+async fn get_task_manager_snapshot() -> Result<crash_helper::TaskManagerSnapshot, String> {
+    let data = tokio::task::spawn_blocking(crash_helper::service_get_task_manager_snapshot)
+        .await.map_err(|error| format!("TaskManager snapshot request failed: {error}"))??;
+    serde_json::from_value(data).map_err(|error| format!("Service returned an invalid TaskManager snapshot: {error}"))
+}
+
+#[tauri::command]
+async fn enqueue_repo_task(request: crash_helper::EnqueueTaskRequest) -> Result<u64, String> {
+    let payload = serde_json::to_value(request).map_err(|error| format!("Could not encode TaskManager request: {error}"))?;
+    let data = tokio::task::spawn_blocking(move || crash_helper::service_enqueue_repo_task(payload))
+        .await.map_err(|error| format!("TaskManager enqueue request failed: {error}"))??;
+    serde_json::from_value(data).map_err(|error| format!("Service returned an invalid TaskManager task ID: {error}"))
+}
+
+#[tauri::command]
+async fn cancel_repo_task(task_id: u64) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || crash_helper::service_cancel_repo_task(task_id))
+        .await.map_err(|error| format!("TaskManager cancel request failed: {error}"))??;
+    Ok(())
+}
+
+#[tauri::command]
+async fn reorder_repo_task(repo_key: String, task_id: u64) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || crash_helper::service_reorder_repo_task(repo_key, task_id))
+        .await.map_err(|error| format!("TaskManager reorder request failed: {error}"))??;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_task_queue_paused(paused: bool) -> Result<bool, String> {
+    let data = tokio::task::spawn_blocking(move || crash_helper::service_set_task_queue_paused(paused))
+        .await.map_err(|error| format!("TaskManager queue request failed: {error}"))??;
+    serde_json::from_value(data).map_err(|error| format!("Service returned an invalid queue state: {error}"))
+}
+
+#[tauri::command]
+async fn revert_history_task(task_id: u64) -> Result<String, String> {
+    let data = tokio::task::spawn_blocking(move || crash_helper::service_revert_history_task(task_id))
+        .await.map_err(|error| format!("TaskManager undo request failed: {error}"))??;
+    serde_json::from_value(data).map_err(|error| format!("Service returned an invalid undo result: {error}"))
+}
+
+#[tauri::command]
+async fn redo_history_task(task_id: u64) -> Result<String, String> {
+    let data = tokio::task::spawn_blocking(move || crash_helper::service_redo_history_task(task_id))
+        .await.map_err(|error| format!("TaskManager redo request failed: {error}"))??;
+    serde_json::from_value(data).map_err(|error| format!("Service returned an invalid redo result: {error}"))
 }
 
 fn scan_roots_match(left: &str, right: &str) -> bool {
@@ -717,7 +766,7 @@ async fn scan_machine_repositories(
     .map_err(|error| format!("Core service returned an invalid repository index generation: {error}"))?;
 
     crash_helper::request_service_scan()
-        .map_err(|error| format!("Could not request repository indexing from gitmanager.service: {error}"))?;
+        .map_err(|error| format!("Could not request repository indexing from gitmanager.server: {error}"))?;
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     loop {
@@ -742,7 +791,7 @@ async fn scan_machine_repositories(
 
         if std::time::Instant::now() >= deadline {
             return Err(
-                "gitmanager.service has not published a refreshed repository index yet. The existing index is preserved; check Task Center → Service for diagnostics."
+                "gitmanager.server has not published a refreshed repository index yet. The existing index is preserved; check Task Center → Service for diagnostics."
                     .to_string(),
             );
         }
@@ -752,7 +801,7 @@ async fn scan_machine_repositories(
 
 
 /// Clears stale repository index snapshots and disposable cache files under
-/// GitManager's per-user data directory, then asks the core service for a fresh
+/// GitManager's per-user data directory, then asks the core server for a fresh
 /// repository scan without touching any actual Git working trees or user prefs.
 
 /// Resolves the directory containing the packaged `gitm` CLI executable.
@@ -934,7 +983,7 @@ async fn reset_workspace_storage() -> Result<String, String> {
 async fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         // Preserve the one-time migration from Tauri's former app-config location.
-        // All normal preference reads and writes happen through gitmanager.service.
+        // All normal preference reads and writes happen through gitmanager.server.
         let _ = preferences_file(&app_handle)?;
         watcher_service::ensure_required_service(app_handle)
     })
@@ -1371,7 +1420,7 @@ async fn check_repo_updates_now(
         "gitmanager://update-check-state",
         serde_json::json!({
             "checking": true,
-            "status": "Queuing remote check in GitManager Core Service..."
+            "status": "Queuing remote check in GitManager Core Server..."
         }),
     );
 
@@ -1387,7 +1436,7 @@ async fn check_repo_updates_now(
             "queued": result.is_ok()
         }),
     );
-    result.map_err(|error| format!("Could not queue remote check in gitmanager.service: {error}"))?;
+    result.map_err(|error| format!("Could not queue remote check in gitmanager.server: {error}"))?;
     Ok(Vec::new())
 }
 
@@ -1485,7 +1534,7 @@ async fn control_background_service(
 
 	let (os_registered, os_kind) = tokio::task::spawn_blocking(is_os_service_registered)
 		.await
-		.unwrap_or_else(|_| (false, "OS Background Service".to_string()));
+		.unwrap_or_else(|_| (false, "OS Background Server".to_string()));
 	state
 		.watcher
 		.os_service_registered
@@ -1981,11 +2030,11 @@ fn capture_idle_performance_sync() -> Result<IdlePerformanceCapture, String> {
     const SAMPLE_COUNT: usize = 20;
 
     let service_status = crash_helper::request_service_status()
-        .map_err(|error| format!("The required core service is unavailable: {error}"))?;
+        .map_err(|error| format!("The required core server is unavailable: {error}"))?;
     if service_status.service_generation < crash_helper::SERVICE_GENERATION
         || service_status.protocol_version < crash_helper::SERVICE_PROTOCOL_VERSION
     {
-        return Err("The required GitManager core service is outdated. Restart the service before measuring idle performance.".to_string());
+        return Err("The required GitManager core server is outdated. Restart the service before measuring idle performance.".to_string());
     }
     let service_pid = (service_status.process_id > 0)
         .then(|| Pid::from_u32(service_status.process_id));
@@ -2004,7 +2053,7 @@ fn capture_idle_performance_sync() -> Result<IdlePerformanceCapture, String> {
         .map(|pid| collect_process_tree(&system, pid, &HashSet::new()))
         .unwrap_or_default();
     if service_processes.is_empty() {
-        return Err("The core service process was not found in the operating-system process table.".to_string());
+        return Err("The core server process was not found in the operating-system process table.".to_string());
     }
     let ui_root = Pid::from_u32(std::process::id());
     let ui_processes = collect_process_tree(&system, ui_root, &service_processes);
@@ -2298,13 +2347,13 @@ pub fn run() {
             provider_extras::list_ci_variables,
             provider_extras::set_ci_variable,
             provider_extras::get_branch_protection_status,
-            task_manager::get_task_manager_snapshot,
-            task_manager::enqueue_repo_task,
-            task_manager::cancel_repo_task,
-            task_manager::reorder_repo_task,
-            task_manager::set_task_queue_paused,
-            task_manager::revert_history_task,
-            task_manager::redo_history_task,
+            get_task_manager_snapshot,
+            enqueue_repo_task,
+            cancel_repo_task,
+            reorder_repo_task,
+            set_task_queue_paused,
+            revert_history_task,
+            redo_history_task,
             set_repository_commit_clean
         ])
         .run(tauri::generate_context!())

@@ -1,7 +1,7 @@
 //! Cross-platform GitManager UI and core-service supervision.
 //!
 //! crash_helper supervises the desktop UI and independently starts/restarts
-//! gitmanager.service. The service is always launched outside the UI's
+//! gitmanager.server. The service is always launched outside the UI's
 //! kill-on-close process job and communicates over authenticated local IPC.
 
 use fs2::FileExt;
@@ -37,6 +37,12 @@ use uuid::Uuid;
 mod windows_process;
 #[cfg(feature = "provider-sync")]
 mod provider_sync;
+#[cfg(feature = "task-manager")]
+mod process_utils;
+#[cfg(feature = "task-manager")]
+mod task_manager;
+#[cfg(feature = "task-manager")]
+pub use task_manager::{EnqueueTaskRequest, TaskManagerSnapshot};
 
 #[cfg(windows)]
 type ProcessContainment = windows_process::ProcessContainment;
@@ -46,6 +52,7 @@ struct ProcessContainment;
 
 const DATA_ROOT: &str = "kastrick's_software";
 const ENDPOINT_FILE: &str = "service-control.json";
+const UI_CONNECTION_FILE: &str = "service-ui.json";
 const SUSPENSION_FILE: &str = "service-suspension.json";
 const LOCK_FILE: &str = "service-control.lock";
 const SERVICE_SUPERVISOR_LOCK_FILE: &str = "service-supervisor.lock";
@@ -58,9 +65,10 @@ const UI_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 const UI_RECOVERY_GRACE: Duration = Duration::from_secs(15);
 const SUPERVISOR_POLL: Duration = Duration::from_millis(400);
 const MAX_MESSAGE_BYTES: u64 = 8 * 1024 * 1024;
-pub const SERVICE_PROTOCOL_VERSION: u32 = 4;
+pub const SERVICE_PROTOCOL_VERSION: u32 = 8;
+pub const SERVICE_BUILD_SHA: &str = env!("GITMANAGER_BUILD_SHA");
 const MAX_CONCURRENT_SERVICE_REQUESTS: usize = 32;
-pub const SERVICE_GENERATION: u32 = 5;
+pub const SERVICE_GENERATION: u32 = 9;
 
 // Set only by this process's Status probe. On Windows, the kernel-reported
 // named-pipe server PID remains available even if the peer closes before
@@ -69,6 +77,36 @@ pub const SERVICE_GENERATION: u32 = 5;
 static LAST_SERVICE_CONTROL_PEER_PID: AtomicU32 = AtomicU32::new(0);
 #[cfg(windows)]
 static WINDOWS_IPC_RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+
+#[cfg(unix)]
+struct UnixServiceClient {
+    endpoint_name: String,
+    token: String,
+    next_request_id: u64,
+    stream: LocalSocketStream,
+}
+
+#[cfg(unix)]
+static UNIX_SERVICE_CLIENT: OnceLock<Mutex<Option<UnixServiceClient>>> = OnceLock::new();
+
+#[cfg(windows)]
+type WindowsServicePipe =
+    interprocess::os::windows::named_pipe::tokio::DuplexPipeStream<
+        interprocess::os::windows::named_pipe::pipe_mode::Bytes,
+    >;
+
+#[cfg(windows)]
+struct WindowsServiceClient {
+    endpoint_name: String,
+    token: String,
+    next_request_id: u64,
+    server_pid: u32,
+    pipe: WindowsServicePipe,
+}
+
+#[cfg(windows)]
+static WINDOWS_SERVICE_CLIENT: OnceLock<tokio::sync::Mutex<Option<WindowsServiceClient>>> =
+    OnceLock::new();
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Endpoint {
@@ -546,6 +584,7 @@ enum ServiceCommand {
     LoadAccounts,
     SaveAccount { payload: serde_json::Value },
     InspectRepository { repo_path: String },
+    Repo { query: serde_json::Value },
     LoadCommitHistory {
         repo_path: String,
         offset: usize,
@@ -560,6 +599,7 @@ enum ServiceCommand {
         source: String,
         branch: Option<String>,
     },
+    GetRepositoryItemProperties { repo_path: String, relative_path: String },
     ReadRepositoryFile {
         repo_path: String,
         relative_path: String,
@@ -596,6 +636,8 @@ enum ServiceCommand {
     SaveAppPreferences { payload: serde_json::Value },
     GetRepositoryIndexGeneration,
     LoadIndexedRepositories { filter_mode: String },
+    #[cfg(all(feature = "account-storage", feature = "repository-data", feature = "notification-storage", feature = "preferences-storage", feature = "task-manager"))]
+    LoadWorkspaceSnapshot,
     LoadRepositoryPreferences { repo_path: String, repo_id: Option<String> },
     SaveRepositoryPreferences { repo_path: String, payload: serde_json::Value },
     CaptureRepositoryArchive { repo_path: String, kind: String, archive_root: Option<String> },
@@ -615,12 +657,38 @@ enum ServiceCommand {
     #[serde(rename = "detect_github_identity")]
     DetectGitHubIdentity,
     ConnectGitAccount { payload: serde_json::Value },
+    #[cfg(feature = "task-manager")]
+    GetTaskManagerSnapshot,
+    #[cfg(feature = "task-manager")]
+    EnqueueRepoTask { payload: serde_json::Value },
+    #[cfg(feature = "task-manager")]
+    CancelRepoTask { task_id: u64 },
+    #[cfg(feature = "task-manager")]
+    ReorderRepoTask { repo_key: String, task_id: u64 },
+    #[cfg(feature = "task-manager")]
+    SetTaskQueuePaused { paused: bool },
+    #[cfg(feature = "task-manager")]
+    RevertHistoryTask { task_id: u64 },
+    #[cfg(feature = "task-manager")]
+    RedoHistoryTask { task_id: u64 },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct ServiceRequest {
     token: String,
     command: ServiceCommand,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ServiceSessionRequest {
+    request_id: u64,
+    request: ServiceRequest,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ServiceSessionResponse {
+    request_id: u64,
+    response: ServiceResponse,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -781,6 +849,21 @@ impl ServiceState {
         self.status("status").suspended
     }
 }
+struct ActiveServiceRequest(Arc<AtomicUsize>);
+
+impl ActiveServiceRequest {
+    fn begin(counter: &Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self(Arc::clone(counter))
+    }
+}
+
+impl Drop for ActiveServiceRequest {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
 /// Owns the service-control listener and single-instance lock for the service lifetime.
 pub struct ServiceControlServer {
     state: Arc<ServiceState>,
@@ -944,6 +1027,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 	let remote_check_running = Arc::new(AtomicBool::new(false));
 	let indexing = Arc::new(AtomicBool::new(false));
 	let shutdown_requested = Arc::new(AtomicBool::new(false));
+	let active_connections = Arc::new(AtomicUsize::new(0));
 	let active_requests = Arc::new(AtomicUsize::new(0));
 	let thread_state = Arc::clone(&state);
 	let thread_running = Arc::clone(&running);
@@ -952,12 +1036,13 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 	let thread_remote_check_running = Arc::clone(&remote_check_running);
 	let thread_indexing = Arc::clone(&indexing);
 	let thread_shutdown_requested = Arc::clone(&shutdown_requested);
+	let thread_active_connections = Arc::clone(&active_connections);
 	let thread_active_requests = Arc::clone(&active_requests);
 	let token = endpoint.token.clone();
 
 	#[cfg(windows)]
 	let worker = thread::Builder::new()
-		.name("gitmanager-service-control".to_string())
+		.name("gitmanager-server-control".to_string())
 		.spawn(move || {
 			use interprocess::local_socket::traits::tokio::Listener as _;
 			let Ok(runtime) = windows_ipc_runtime() else {
@@ -975,7 +1060,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 					.await
 					{
 						Ok(Ok(stream)) => {
-							if !reserve_service_request_slot(&thread_active_requests) {
+							if !reserve_service_request_slot(&thread_active_connections) {
 								eprintln!(
 									"GitManager service IPC: rejected a request because all {} handler slots are occupied.",
 									MAX_CONCURRENT_SERVICE_REQUESTS
@@ -992,6 +1077,7 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 							let request_indexing = Arc::clone(&thread_indexing);
 							let request_shutdown = Arc::clone(&thread_shutdown_requested);
 							let request_running = Arc::clone(&thread_running);
+							let connection_counter = Arc::clone(&thread_active_connections);
 							let request_counter = Arc::clone(&thread_active_requests);
 
 							tokio::spawn(async move {
@@ -1005,9 +1091,10 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 									request_indexing,
 									request_shutdown,
 									request_running,
+									request_counter,
 								)
 								.await;
-								request_counter.fetch_sub(1, Ordering::Release);
+								connection_counter.fetch_sub(1, Ordering::Release);
 							});
 						}
 						Ok(Err(error)) => {
@@ -1025,12 +1112,12 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 
 	#[cfg(unix)]
 	let worker = thread::Builder::new()
-		.name("gitmanager-service-control".to_string())
+		.name("gitmanager-server-control".to_string())
 		.spawn(move || {
 			while thread_running.load(Ordering::Relaxed) {
 				match listener.accept() {
 					Ok(stream) => {
-						if !reserve_service_request_slot(&thread_active_requests) {
+						if !reserve_service_request_slot(&thread_active_connections) {
 							eprintln!(
 								"GitManager service IPC: rejected a request because all {} handler slots are occupied.",
 								MAX_CONCURRENT_SERVICE_REQUESTS
@@ -1047,9 +1134,10 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 						let request_indexing = Arc::clone(&thread_indexing);
 						let request_shutdown = Arc::clone(&thread_shutdown_requested);
 						let request_running = Arc::clone(&thread_running);
+						let connection_counter = Arc::clone(&thread_active_connections);
 						let request_counter = Arc::clone(&thread_active_requests);
 						if let Err(error) = thread::Builder::new()
-							.name("gitmanager-service-request".to_string())
+							.name("gitmanager-server-request".to_string())
 							.spawn(move || {
 								handle_service_connection(
 									stream,
@@ -1061,11 +1149,12 @@ pub fn start_service_control_server() -> Result<ServiceControlServer, String> {
 									&request_indexing,
 									&request_shutdown,
 									&request_running,
+									Arc::clone(&request_counter),
 								);
-								request_counter.fetch_sub(1, Ordering::Release);
+								connection_counter.fetch_sub(1, Ordering::Release);
 							})
 						{
-							thread_active_requests.fetch_sub(1, Ordering::Release);
+							thread_active_connections.fetch_sub(1, Ordering::Release);
 							eprintln!("GitManager service could not dispatch a control request: {error}");
 						}
 					}
@@ -1120,7 +1209,7 @@ fn load_account_storage(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
         status: state.status("Account storage is not enabled in this process"),
-        error: Some("Account persistence is only available through gitmanager.service.".to_string()),
+        error: Some("Account persistence is only available through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1164,7 +1253,7 @@ fn save_account_storage(state: &ServiceState, _payload: serde_json::Value) -> Se
     ServiceResponse {
         ok: false,
         status: state.status("Account storage is not enabled in this process"),
-        error: Some("Account persistence is only available through gitmanager.service.".to_string()),
+        error: Some("Account persistence is only available through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1260,6 +1349,23 @@ fn list_repository_files(
 }
 
 #[cfg(feature = "repository-data")]
+fn get_repository_item_properties(state: &ServiceState, repo_path: String, relative_path: String) -> ServiceResponse {
+    repository_data_response(
+        state,
+        "Repository item properties",
+        gitmanager_core::repository_properties::inspect_repository_item(&repo_path, &relative_path),
+    )
+}
+
+#[cfg(feature = "repository-data")]
+fn query_repo(state: &ServiceState, payload: serde_json::Value) -> ServiceResponse {
+	let result = serde_json::from_value::<gitmanager_core::repo_ipc::RepoIpcQuery>(payload)
+		.map_err(|error| format!("Repository IPC query payload is invalid: {error}"))
+		.and_then(|query| gitmanager_core::repo_ipc::execute_repo_ipc_query(&query));
+	repository_data_response(state, "Repository IPC query", result)
+}
+
+#[cfg(feature = "repository-data")]
 fn read_repository_file(
     state: &ServiceState,
     repo_path: String,
@@ -1305,6 +1411,36 @@ fn load_indexed_repositories(state: &ServiceState, filter_mode: String) -> Servi
     repository_data_response(state, "Indexed repository snapshot", result)
 }
 
+#[cfg(all(feature = "account-storage", feature = "repository-data", feature = "notification-storage", feature = "preferences-storage", feature = "task-manager"))]
+fn load_workspace_snapshot(state: &ServiceState) -> ServiceResponse {
+    let result = (|| -> Result<serde_json::Value, String> {
+        let index = gitmanager_core::repository_index::load_persisted_repository_index()?;
+        let (repositories, truncated) = index
+            .map(|index| (index.repositories, index.truncated))
+            .unwrap_or_else(|| (Vec::new(), false));
+        let repositories =
+            gitmanager_core::repository_index::build_indexed_summary_with_scan_status(
+                repositories,
+                "grouped",
+                truncated,
+            );
+        let tasks = task_manager::get_task_manager_snapshot()?;
+        let notifications = gitmanager_core::notification_center::list_notifications()?;
+        let preferences = gitmanager_core::load_background_preferences()?;
+        let accounts = gitmanager_core::account_store::load_accounts()?;
+        let activity_log = gitmanager_core::activity_log::load_recent_activity(120).unwrap_or_default();
+        Ok(serde_json::json!({
+            "repositories": repositories,
+            "tasks": tasks,
+            "notifications": notifications,
+            "preferences": preferences,
+            "accounts": accounts,
+            "activity_log": activity_log,
+        }))
+    })();
+    repository_data_response(state, "Workspace snapshot", result)
+}
+
 #[cfg(not(feature = "repository-data"))]
 fn get_repository_index_generation(state: &ServiceState) -> ServiceResponse {
     service_data_unavailable(state)
@@ -1339,7 +1475,7 @@ fn preference_storage_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
         status: state.status("Application preference storage is not enabled in this process"),
-        error: Some("Application preference storage is available only through gitmanager.service.".to_string()),
+        error: Some("Application preference storage is available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1389,7 +1525,7 @@ fn notification_storage_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
         status: state.status("Notification storage is not enabled in this process"),
-        error: Some("Notification storage is available only through gitmanager.service.".to_string()),
+        error: Some("Notification storage is available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1429,6 +1565,23 @@ fn save_repository_preferences(
         .and_then(|settings| {
             gitmanager_core::repository_preferences::save_repository_preferences(&repo_path, settings)
         });
+    if result.is_ok() {
+        let repo_label = std::path::Path::new(&repo_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&repo_path)
+            .to_string();
+        let _ = gitmanager_core::activity_log::record_activity(
+            "settings",
+            "completed",
+            &repo_label,
+            Some(repo_path.clone()),
+            format!("Updated settings for {repo_label}"),
+            "Saved repository-specific GitManager preferences".to_string(),
+            Some(format!("Path: {repo_path}\nFile: .git/info/gitmanager-settings.json")),
+            None,
+        );
+    }
     repository_data_response(state, "Saved repository preferences", result)
 }
 
@@ -1500,8 +1653,8 @@ fn connect_git_account(state: &ServiceState, payload: serde_json::Value) -> Serv
 fn provider_sync_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
-        status: state.status("Provider synchronization is available only in gitmanager.service"),
-        error: Some("Account provider synchronization is available only through gitmanager.service.".to_string()),
+        status: state.status("Provider synchronization is available only in gitmanager.server"),
+        error: Some("Account provider synchronization is available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1614,8 +1767,8 @@ fn sync_archive_cloud_storage(state: &ServiceState, archive_root: String) -> Ser
 fn archive_service_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
-        status: state.status("Archive engine is available only in gitmanager.service"),
-        error: Some("Repository archive operations are available only through gitmanager.service.".to_string()),
+        status: state.status("Archive engine is available only in gitmanager.server"),
+        error: Some("Repository archive operations are available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1789,20 +1942,51 @@ fn prepare_and_pull_repository_update(
     stage_paths: Vec<String>,
     commit_message: String,
 ) -> ServiceResponse {
-    repository_data_response(
-        state,
-        "Pull execution",
-        gitmanager_core::repository_workspace::prepare_and_pull_repository_update(
-            &repo_path,
-            &expected_branch,
-            &expected_local_oid,
-            &expected_remote_oid,
-            &expected_status_token,
-            &mode,
-            &stage_paths,
-            &commit_message,
-        ),
-    )
+    let repo_label = std::path::Path::new(&repo_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&repo_path)
+        .to_string();
+    let result = gitmanager_core::repository_workspace::prepare_and_pull_repository_update(
+        &repo_path,
+        &expected_branch,
+        &expected_local_oid,
+        &expected_remote_oid,
+        &expected_status_token,
+        &mode,
+        &stage_paths,
+        &commit_message,
+    );
+    match &result {
+        Ok(report) => {
+            let _ = gitmanager_core::activity_log::record_activity(
+                "pull",
+                "completed",
+                &repo_label,
+                Some(repo_path.clone()),
+                format!("Pulled {repo_label} ({expected_branch})"),
+                format!("Mode: {mode} · {}", report.message),
+                Some(format!(
+                    "Path: {repo_path}\nBranch: {expected_branch}\nMode: {mode}\nSummary: {}",
+                    report.message
+                )),
+                None,
+            );
+        }
+        Err(error) => {
+            let _ = gitmanager_core::activity_log::record_activity(
+                "pull",
+                "failed",
+                &repo_label,
+                Some(repo_path.clone()),
+                format!("Pull failed for {repo_label}"),
+                error.clone(),
+                Some(format!("Path: {repo_path}\nBranch: {expected_branch}\nError: {error}")),
+                None,
+            );
+        }
+    }
+    repository_data_response(state, "Pull execution", result)
 }
 
 #[cfg(feature = "repository-data")]
@@ -1834,7 +2018,7 @@ fn service_workspace_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
         status: state.status("Repository workspace IPC is not enabled in this process"),
-        error: Some("Repository workspace operations are available only through gitmanager.service.".to_string()),
+        error: Some("Repository workspace operations are available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1882,6 +2066,16 @@ fn list_repository_files(
 }
 
 #[cfg(not(feature = "repository-data"))]
+fn get_repository_item_properties(state: &ServiceState, _: String, _: String) -> ServiceResponse {
+    service_data_unavailable(state)
+}
+
+#[cfg(not(feature = "repository-data"))]
+fn query_repo(state: &ServiceState, _payload: serde_json::Value) -> ServiceResponse {
+	service_data_unavailable(state)
+}
+
+#[cfg(not(feature = "repository-data"))]
 fn read_repository_file(
     state: &ServiceState,
     _repo_path: String,
@@ -1923,7 +2117,7 @@ fn service_data_unavailable(state: &ServiceState) -> ServiceResponse {
     ServiceResponse {
         ok: false,
         status: state.status("Repository data IPC is not enabled in this process"),
-        error: Some("Repository data is available only through gitmanager.service.".to_string()),
+        error: Some("Repository data is available only through gitmanager.server.".to_string()),
         data: None,
     }
 }
@@ -1979,6 +2173,21 @@ pub fn with_repository_archive_lock<T>(
     let _read_guard = repository_lock.read().unwrap_or_else(|poisoned| poisoned.into_inner());
     let _archive_guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     operation()
+}
+
+#[cfg(feature = "task-manager")]
+fn task_manager_response<T: Serialize>(
+    state: &ServiceState,
+    result: Result<T, String>,
+    label: &str,
+) -> ServiceResponse {
+    match result {
+        Ok(value) => match serde_json::to_value(value) {
+            Ok(data) => ServiceResponse { ok: true, status: state.status(label), error: None, data: Some(data) },
+            Err(error) => ServiceResponse { ok: false, status: state.status("TaskManager response serialization failed"), error: Some(format!("Could not encode TaskManager response: {error}")), data: None },
+        },
+        Err(error) => ServiceResponse { ok: false, status: state.status(label), error: Some(error), data: None },
+    }
 }
 
 /// Executes an authenticated IPC request frame and returns `(response_bytes, shutdown_after_response)`.
@@ -2068,6 +2277,19 @@ fn dispatch_service_request_frame(
                     let lock_path = repo_path.clone();
                     with_repository_read_lock(&lock_path, || load_repository_overview(state, repo_path))
                 }
+                ServiceCommand::Repo { query } => {
+                    let lock_path = query
+                        .get("repoPath")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_string);
+                    if let Some(path) = lock_path {
+                        with_repository_read_lock(&path, || query_repo(state, query))
+                    } else {
+                        query_repo(state, query)
+                    }
+                }
                 ServiceCommand::LoadCommitHistory {
                     repo_path, offset, limit, branch_filter, search_query,
                 } => {
@@ -2087,6 +2309,10 @@ fn dispatch_service_request_frame(
                     with_repository_read_lock(&lock_path, || list_repository_files(
                         state, repo_path, relative_path, source, branch,
                     ))
+                }
+                ServiceCommand::GetRepositoryItemProperties { repo_path, relative_path } => {
+                    let lock_path = repo_path.clone();
+                    with_repository_read_lock(&lock_path, || get_repository_item_properties(state, repo_path, relative_path))
                 }
                 ServiceCommand::ReadRepositoryFile {
                     repo_path, relative_path, source, branch,
@@ -2175,6 +2401,8 @@ fn dispatch_service_request_frame(
                 ServiceCommand::GetRepositoryIndexGeneration => get_repository_index_generation(state),
                 ServiceCommand::LoadIndexedRepositories { filter_mode } =>
                     load_indexed_repositories(state, filter_mode),
+                #[cfg(all(feature = "account-storage", feature = "repository-data", feature = "notification-storage", feature = "preferences-storage", feature = "task-manager"))]
+                ServiceCommand::LoadWorkspaceSnapshot => load_workspace_snapshot(state),
                 ServiceCommand::LoadRepositoryPreferences { repo_path, repo_id } => {
                     let lock_path = repo_path.clone();
                     with_repository_operation_lock(&lock_path, || {
@@ -2219,6 +2447,30 @@ fn dispatch_service_request_frame(
                     sync_archive_cloud_storage(state, archive_root),
                 ServiceCommand::DetectGitHubIdentity => detect_github_identity(state),
                 ServiceCommand::ConnectGitAccount { payload } => connect_git_account(state, payload),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::GetTaskManagerSnapshot =>
+                    task_manager_response(state, task_manager::get_task_manager_snapshot(), "TaskManager snapshot loaded"),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::EnqueueRepoTask { payload } => {
+                    let request = serde_json::from_value(payload)
+                        .map_err(|error| format!("Invalid TaskManager enqueue request: {error}"));
+                    task_manager_response(state, request.and_then(task_manager::enqueue_repo_task), "Task queued")
+                }
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::CancelRepoTask { task_id } =>
+                    task_manager_response(state, task_manager::cancel_repo_task(task_id), "Task cancellation processed"),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::ReorderRepoTask { repo_key, task_id } =>
+                    task_manager_response(state, task_manager::reorder_repo_task(repo_key, task_id), "Task queue reordered"),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::SetTaskQueuePaused { paused } =>
+                    task_manager_response(state, task_manager::set_task_queue_paused(paused), "Task queue state updated"),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::RevertHistoryTask { task_id } =>
+                    task_manager_response(state, task_manager::revert_history_task(task_id), "Task history reverted"),
+                #[cfg(feature = "task-manager")]
+                ServiceCommand::RedoHistoryTask { task_id } =>
+                    task_manager_response(state, task_manager::redo_history_task(task_id), "Task history restored"),
             },
             Ok(_) => ServiceResponse {
                 ok: false,
@@ -2254,154 +2506,201 @@ fn dispatch_service_request_frame(
 /// operations never stall concurrent UI status or read requests.
 #[cfg(windows)]
 async fn handle_windows_service_connection(
-	mut stream: interprocess::local_socket::tokio::Stream,
-	token: String,
-	state: Arc<ServiceState>,
-	scan_requested: Arc<AtomicBool>,
-	remote_check_requested: Arc<AtomicBool>,
-	remote_check_running: Arc<AtomicBool>,
-	indexing: Arc<AtomicBool>,
-	shutdown_requested: Arc<AtomicBool>,
-	running: Arc<AtomicBool>,
+    mut stream: interprocess::local_socket::tokio::Stream,
+    token: String,
+    state: Arc<ServiceState>,
+    scan_requested: Arc<AtomicBool>,
+    remote_check_requested: Arc<AtomicBool>,
+    remote_check_running: Arc<AtomicBool>,
+    indexing: Arc<AtomicBool>,
+    shutdown_requested: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
+    active_requests: Arc<AtomicUsize>,
 ) {
-	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-	let request_frame: io::Result<Vec<u8>> = match tokio::time::timeout(
-		Duration::from_secs(5),
-		async {
-			let mut header = [0u8; 4];
-			stream.read_exact(&mut header).await?;
-			let length = u32::from_be_bytes(header) as u64;
-			if length == 0 || length >= MAX_MESSAGE_BYTES {
-				return Err(io::Error::new(
-					io::ErrorKind::InvalidData,
-					"Service IPC frame has an invalid length",
-				));
-			}
-			let mut payload = vec![0u8; length as usize];
-			stream.read_exact(&mut payload).await?;
-			Ok(payload)
-		},
-	)
-	.await
-	{
-		Ok(result) => result,
-		Err(_) => Err(io::Error::new(
-			io::ErrorKind::TimedOut,
-			"Timed out waiting for Windows Named Pipe request frame",
-		)),
-	};
+    while running.load(Ordering::Acquire) {
+        let request_frame = async {
+            let mut header = [0u8; 4];
+            stream.read_exact(&mut header).await?;
+            let length = u32::from_be_bytes(header) as u64;
+            if length == 0 || length >= MAX_MESSAGE_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Service IPC frame has an invalid length",
+                ));
+            }
+            let mut payload = vec![0u8; length as usize];
+            stream.read_exact(&mut payload).await?;
+            Ok::<Vec<u8>, io::Error>(payload)
+        }.await;
+        if request_frame.is_err() {
+            break;
+        }
+        let _active_request = ActiveServiceRequest::begin(&active_requests);
 
-	let dispatch_result = tokio::task::spawn_blocking(move || {
-		dispatch_service_request_frame(
-			request_frame,
-			&token,
-			&state,
-			&scan_requested,
-			&remote_check_requested,
-			&remote_check_running,
-			&indexing,
-		)
-	})
-	.await;
+        let request_token = token.clone();
+        let request_state = Arc::clone(&state);
+        let request_scan = Arc::clone(&scan_requested);
+        let request_remote_check = Arc::clone(&remote_check_requested);
+        let request_remote_running = Arc::clone(&remote_check_running);
+        let request_indexing = Arc::clone(&indexing);
+        let dispatch_result = tokio::task::spawn_blocking(move || {
+            dispatch_service_session_frame(
+                request_frame,
+                &request_token,
+                &request_state,
+                &request_scan,
+                &request_remote_check,
+                &request_remote_running,
+                &request_indexing,
+            )
+        }).await;
 
-	let (maybe_bytes, shutdown_after_response) = match dispatch_result {
-		Ok(pair) => pair,
-		Err(error) => {
-			eprintln!("GitManager service IPC: request worker panicked: {error}");
-			return;
-		}
-	};
+        let (maybe_bytes, shutdown_after_response) = match dispatch_result {
+            Ok(pair) => pair,
+            Err(error) => {
+                eprintln!("GitManager service IPC: request worker panicked: {error}");
+                break;
+            }
+        };
+        let Some(response_bytes) = maybe_bytes else {
+            break;
+        };
+        if response_bytes.is_empty() || response_bytes.len() as u64 >= MAX_MESSAGE_BYTES {
+            break;
+        }
+        let Ok(length) = u32::try_from(response_bytes.len()) else {
+            break;
+        };
+        let mut frame = Vec::with_capacity(response_bytes.len() + 4);
+        frame.extend_from_slice(&length.to_be_bytes());
+        frame.extend_from_slice(&response_bytes);
 
-	if let Some(response_bytes) = maybe_bytes {
-		if response_bytes.is_empty() || response_bytes.len() as u64 >= MAX_MESSAGE_BYTES {
-			return;
-		}
-		let Ok(length) = u32::try_from(response_bytes.len()) else {
-			return;
-		};
-		let mut frame = Vec::with_capacity(response_bytes.len() + 4);
-		frame.extend_from_slice(&length.to_be_bytes());
-		frame.extend_from_slice(&response_bytes);
-
-		let write_result = tokio::time::timeout(Duration::from_secs(15), async {
-			stream.write_all(&frame).await?;
-			stream.flush().await
-		})
-		.await;
-
-		let response_sent = match write_result {
-			Ok(Ok(())) => true,
-			Ok(Err(error)) => {
-				eprintln!(
-					"GitManager service IPC: could not send {}-byte response frame: {error}",
-					response_bytes.len()
-				);
-				false
-			}
-			Err(_) => {
-				eprintln!(
-					"GitManager service IPC: timed out sending {}-byte response frame.",
-					response_bytes.len()
-				);
-				false
-			}
-		};
-
-		if response_sent && shutdown_after_response {
-			shutdown_requested.store(true, Ordering::Release);
-			running.store(false, Ordering::Release);
-		}
-	}
+        let write_result = tokio::time::timeout(Duration::from_secs(15), async {
+            stream.write_all(&frame).await?;
+            stream.flush().await
+        }).await;
+        let response_sent = matches!(write_result, Ok(Ok(())));
+        if !response_sent {
+            match write_result {
+                Ok(Err(error)) => eprintln!("GitManager service IPC: could not send session response: {error}"),
+                Err(_) => eprintln!("GitManager service IPC: timed out sending session response."),
+                _ => {}
+            }
+            break;
+        }
+        if shutdown_after_response {
+            shutdown_requested.store(true, Ordering::Release);
+            running.store(false, Ordering::Release);
+            break;
+        }
+    }
 }
 
 #[cfg(unix)]
 fn handle_service_connection(
-	mut stream: LocalSocketStream,
-	token: &str,
-	state: &ServiceState,
-	scan_requested: &AtomicBool,
-	remote_check_requested: &AtomicBool,
-	remote_check_running: &AtomicBool,
-	indexing: &AtomicBool,
-	shutdown_requested: &AtomicBool,
-	running: &AtomicBool,
+    mut stream: LocalSocketStream,
+    token: &str,
+    state: &ServiceState,
+    scan_requested: &AtomicBool,
+    remote_check_requested: &AtomicBool,
+    remote_check_running: &AtomicBool,
+    indexing: &AtomicBool,
+    shutdown_requested: &AtomicBool,
+    running: &AtomicBool,
+    active_requests: Arc<AtomicUsize>,
 ) {
-	let _ = stream.set_recv_timeout(Some(Duration::from_secs(5)));
-	let _ = stream.set_send_timeout(Some(Duration::from_secs(15)));
+    // A connected UI keeps this stream open for its lifetime. EOF or an invalid
+    // frame closes only this session; the listener and other clients continue.
+    let _ = stream.set_send_timeout(Some(Duration::from_secs(15)));
 
-	let request_frame = read_service_frame(&mut stream);
-	let (maybe_bytes, shutdown_after_response) = dispatch_service_request_frame(
-		request_frame,
-		token,
-		state,
-		scan_requested,
-		remote_check_requested,
-		remote_check_running,
-		indexing,
-	);
-
-	if let Some(response_bytes) = maybe_bytes {
-		let response_sent = match write_service_frame(&mut stream, &response_bytes) {
-			Ok(()) => true,
-			Err(error) => {
-				eprintln!(
-					"GitManager service IPC: could not send {}-byte response frame: {error}",
-					response_bytes.len()
-				);
-				false
-			}
-		};
-
-		// Do not stop the listener until the caller has received its
-		// acknowledgement; then reject new work and let the service drain.
-		if response_sent && shutdown_after_response {
-			shutdown_requested.store(true, Ordering::Release);
-			running.store(false, Ordering::Release);
-		}
-	}
+    while running.load(Ordering::Acquire) {
+        let request_frame = read_service_frame(&mut stream);
+        if request_frame.is_err() {
+            break;
+        }
+        let _active_request = ActiveServiceRequest::begin(&active_requests);
+        let (maybe_bytes, shutdown_after_response) = dispatch_service_session_frame(
+            request_frame,
+            token,
+            state,
+            scan_requested,
+            remote_check_requested,
+            remote_check_running,
+            indexing,
+        );
+        let Some(response_bytes) = maybe_bytes else {
+            break;
+        };
+        if let Err(error) = write_service_frame(&mut stream, &response_bytes) {
+            eprintln!(
+                "GitManager service IPC: could not send {}-byte session response: {error}",
+                response_bytes.len()
+            );
+            break;
+        }
+        if shutdown_after_response {
+            shutdown_requested.store(true, Ordering::Release);
+            running.store(false, Ordering::Release);
+            break;
+        }
+    }
 }
 
+
+fn dispatch_service_session_frame(
+    request_frame: io::Result<Vec<u8>>,
+    token: &str,
+    state: &ServiceState,
+    scan_requested: &AtomicBool,
+    remote_check_requested: &AtomicBool,
+    remote_check_running: &AtomicBool,
+    indexing: &AtomicBool,
+) -> (Option<Vec<u8>>, bool) {
+    let Ok(bytes) = request_frame else {
+        return (None, false);
+    };
+    let Ok(session_request) = serde_json::from_slice::<ServiceSessionRequest>(&bytes) else {
+        eprintln!("GitManager service IPC: rejected an invalid persistent-session envelope.");
+        return (None, false);
+    };
+    let request_id = session_request.request_id;
+    let request_bytes = match serde_json::to_vec(&session_request.request) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("GitManager service IPC: could not decode session request: {error}");
+            return (None, false);
+        }
+    };
+    let (response_bytes, shutdown_after_response) = dispatch_service_request_frame(
+        Ok(request_bytes),
+        token,
+        state,
+        scan_requested,
+        remote_check_requested,
+        remote_check_running,
+        indexing,
+    );
+    let Some(response_bytes) = response_bytes else {
+        return (None, shutdown_after_response);
+    };
+    let response = match serde_json::from_slice::<ServiceResponse>(&response_bytes) {
+        Ok(response) => response,
+        Err(error) => {
+            eprintln!("GitManager service IPC: service produced an invalid response: {error}");
+            return (None, shutdown_after_response);
+        }
+    };
+    let envelope = ServiceSessionResponse { request_id, response };
+    match serde_json::to_vec(&envelope) {
+        Ok(bytes) => (Some(bytes), shutdown_after_response),
+        Err(error) => {
+            eprintln!("GitManager service IPC: could not encode persistent-session response: {error}");
+            (None, shutdown_after_response)
+        }
+    }
+}
 
 fn is_legacy_protocol_command_compatible(command: &ServiceCommand) -> bool {
     matches!(command, ServiceCommand::Status)
@@ -2457,6 +2756,241 @@ fn send_legacy_tcp_status(endpoint: &Endpoint) -> Result<ServiceResponse, String
     finish_service_response(endpoint.version, &response_bytes)
 }
 
+fn send_legacy_local_status(endpoint: &Endpoint) -> Result<ServiceResponse, String> {
+    let expected_name = service_socket_name(&gitmanager_data_dir()?).0;
+    if endpoint.name != expected_name {
+        return Err("Legacy service-control socket name does not match this user's GitManager data directory.".to_string());
+    }
+    let request = ServiceRequest {
+        token: endpoint.token.clone(),
+        command: ServiceCommand::Status,
+    };
+    let encoded = serde_json::to_vec(&request)
+        .map_err(|error| format!("Could not encode legacy service status request: {error}"))?;
+
+    #[cfg(unix)]
+    let response_bytes = {
+        let mut stream = connect_service_local_socket(&endpoint.name, Duration::from_secs(2))
+            .map_err(|error| format!("Could not connect to the previous GitManager service: {error}"))?;
+        stream.set_recv_timeout(Some(Duration::from_secs(3))).ok();
+        stream.set_send_timeout(Some(Duration::from_secs(3))).ok();
+        write_service_frame(&mut stream, &encoded)
+            .map_err(|error| format!("Could not send legacy service status request: {error}"))?;
+        read_service_frame(&mut stream)
+            .map_err(|error| format!("Could not read legacy service status response: {error}"))?
+    };
+
+    #[cfg(windows)]
+    let (response_bytes, pipe_server_pid) = send_windows_service_frame(
+        &endpoint.name,
+        &encoded,
+        Duration::from_secs(2),
+        Duration::from_secs(3),
+        true,
+    )?;
+
+    let response = finish_service_response(endpoint.version, &response_bytes)?;
+    #[cfg(windows)]
+    if !service_pipe_server_identity_matches(pipe_server_pid, response.status.process_id) {
+        return Err(format!(
+            "Legacy service IPC peer identity mismatch: pipe PID {pipe_server_pid}, status PID {}.",
+            response.status.process_id
+        ));
+    }
+    Ok(response)
+}
+
+#[cfg(unix)]
+fn send_persistent_service_request(
+    endpoint: &Endpoint,
+    command: ServiceCommand,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<ServiceResponse, String> {
+    let clients = UNIX_SERVICE_CLIENT.get_or_init(|| Mutex::new(None));
+    let mut guard = clients.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let replace = guard.as_ref().is_none_or(|client| {
+        client.endpoint_name != endpoint.name || client.token != endpoint.token
+    });
+    if replace {
+        *guard = None;
+        let stream = connect_service_local_socket(&endpoint.name, connect_timeout)
+            .map_err(|error| format!("Could not connect to GitManager core service: {error}"))?;
+        guard.replace(UnixServiceClient {
+            endpoint_name: endpoint.name.clone(),
+            token: endpoint.token.clone(),
+            next_request_id: 1,
+            stream,
+        });
+    }
+
+    let result = (|| {
+        let client = guard.as_mut().expect("persistent service client was initialized");
+        client.stream.set_recv_timeout(Some(read_timeout))
+            .map_err(|error| format!("Could not set service IPC receive timeout: {error}"))?;
+        client.stream.set_send_timeout(Some(Duration::from_secs(15)))
+            .map_err(|error| format!("Could not set service IPC send timeout: {error}"))?;
+
+        let request_id = client.next_request_id;
+        client.next_request_id = client.next_request_id.wrapping_add(1).max(1);
+        let session_request = ServiceSessionRequest {
+            request_id,
+            request: ServiceRequest { token: endpoint.token.clone(), command },
+        };
+        let encoded = serde_json::to_vec(&session_request)
+            .map_err(|error| format!("Could not encode persistent service request: {error}"))?;
+        if encoded.is_empty() || encoded.len() as u64 >= MAX_MESSAGE_BYTES {
+            return Err("Service-control request exceeded its size limit.".to_string());
+        }
+        write_service_frame(&mut client.stream, &encoded)
+            .map_err(|error| format!("Could not send service-control request: {error}"))?;
+        let response_bytes = read_service_frame(&mut client.stream)
+            .map_err(|error| format!("Could not read service-control response: {error}"))?;
+        let envelope: ServiceSessionResponse = serde_json::from_slice(&response_bytes)
+            .map_err(|error| format!("Persistent service response was invalid: {error}"))?;
+        if envelope.request_id != request_id {
+            return Err(format!(
+                "Service IPC response ID mismatch: expected {request_id}, received {}.",
+                envelope.request_id
+            ));
+        }
+        let response_bytes = serde_json::to_vec(&envelope.response)
+            .map_err(|error| format!("Could not decode persistent service response: {error}"))?;
+        finish_service_response(endpoint.version, &response_bytes)
+    })();
+
+    if result.is_err() {
+        // Do not replay a command whose response was lost: a write may already
+        // have completed. The next independent request will establish a fresh
+        // connection using the current endpoint token.
+        *guard = None;
+    }
+    result
+}
+
+#[cfg(windows)]
+fn send_persistent_service_request(
+    endpoint: &Endpoint,
+    command: ServiceCommand,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<ServiceResponse, String> {
+    use interprocess::os::windows::named_pipe::pipe_mode;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::time::timeout;
+
+    let runtime = windows_ipc_runtime()?;
+    let clients = WINDOWS_SERVICE_CLIENT.get_or_init(|| tokio::sync::Mutex::new(None));
+    let endpoint_name = endpoint.name.clone();
+    let endpoint_token = endpoint.token.clone();
+    let endpoint_version = endpoint.version;
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+
+    runtime.spawn(async move {
+        let result = async {
+            let mut guard = clients.lock().await;
+            let replace = guard.as_ref().is_none_or(|client| {
+                client.endpoint_name != endpoint_name || client.token != endpoint_token
+            });
+            if replace {
+                *guard = None;
+                let pipe = timeout(
+                    connect_timeout,
+                    interprocess::os::windows::named_pipe::tokio::DuplexPipeStream::<pipe_mode::Bytes>::connect_by_path_with_wait_mode(
+                        endpoint_name.as_str(),
+                        ConnectWaitMode::Timeout(connect_timeout),
+                    ),
+                )
+                .await
+                .map_err(|_| "Timed out connecting to the GitManager service pipe".to_string())?
+                .map_err(|error| format!("Could not connect to GitManager service pipe: {error}"))?;
+                let server_pid = pipe.server_process_id()
+                    .map_err(|error| format!("Could not identify the GitManager pipe server PID: {error}"))?;
+                LAST_SERVICE_CONTROL_PEER_PID.store(server_pid, Ordering::Release);
+                *guard = Some(WindowsServiceClient {
+                    endpoint_name: endpoint_name.clone(),
+                    token: endpoint_token.clone(),
+                    next_request_id: 1,
+                    server_pid,
+                    pipe,
+                });
+            }
+
+            let result = async {
+                let client = guard.as_mut().expect("persistent Windows service client was initialized");
+                let request_id = client.next_request_id;
+                client.next_request_id = client.next_request_id.wrapping_add(1).max(1);
+                let session_request = ServiceSessionRequest {
+                    request_id,
+                    request: ServiceRequest { token: endpoint_token.clone(), command },
+                };
+                let encoded = serde_json::to_vec(&session_request)
+                    .map_err(|error| format!("Could not encode persistent service request: {error}"))?;
+                if encoded.is_empty() || encoded.len() as u64 >= MAX_MESSAGE_BYTES {
+                    return Err("Service-control request exceeded its size limit.".to_string());
+                }
+                let length = u32::try_from(encoded.len())
+                    .map_err(|_| "Service-control request is too large.".to_string())?;
+                let mut frame = Vec::with_capacity(encoded.len() + 4);
+                frame.extend_from_slice(&length.to_be_bytes());
+                frame.extend_from_slice(&encoded);
+
+                timeout(Duration::from_secs(15), async {
+                    client.pipe.write_all(&frame).await?;
+                    client.pipe.flush().await
+                })
+                .await
+                .map_err(|_| "Timed out sending the GitManager service request".to_string())?
+                .map_err(|error| format!("Could not send GitManager service request: {error}"))?;
+
+                let response_bytes = timeout(read_timeout, async {
+                    let mut header = [0u8; 4];
+                    client.pipe.read_exact(&mut header).await?;
+                    let response_length = u32::from_be_bytes(header) as u64;
+                    if response_length == 0 || response_length >= MAX_MESSAGE_BYTES {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "Service IPC response frame has an invalid length"));
+                    }
+                    let mut response = vec![0u8; response_length as usize];
+                    client.pipe.read_exact(&mut response).await?;
+                    Ok::<Vec<u8>, io::Error>(response)
+                })
+                .await
+                .map_err(|_| format!("Timed out waiting {} seconds for the GitManager service response", read_timeout.as_secs()))?
+                .map_err(|error| format!("Could not read GitManager service response: {error}"))?;
+
+                let envelope: ServiceSessionResponse = serde_json::from_slice(&response_bytes)
+                    .map_err(|error| format!("Persistent service response was invalid: {error}"))?;
+                if envelope.request_id != request_id {
+                    return Err(format!(
+                        "Service IPC response ID mismatch: expected {request_id}, received {}.",
+                        envelope.request_id
+                    ));
+                }
+                let response_bytes = serde_json::to_vec(&envelope.response)
+                    .map_err(|error| format!("Could not decode persistent service response: {error}"))?;
+                let response = finish_service_response(endpoint_version, &response_bytes)?;
+                if !service_pipe_server_identity_matches(client.server_pid, response.status.process_id) {
+                    return Err(format!(
+                        "GitManager IPC peer identity mismatch: Windows named pipe is served by PID {}, but the authenticated status frame reported PID {}.",
+                        client.server_pid, response.status.process_id
+                    ));
+                }
+                Ok(response)
+            }.await;
+
+            if result.is_err() {
+                *guard = None;
+            }
+            result
+        }.await;
+        let _ = sender.send(result);
+    });
+
+    let maximum_wait = connect_timeout + Duration::from_secs(17) + read_timeout;
+    receiver.recv_timeout(maximum_wait)
+        .map_err(|error| format!("Windows IPC worker did not complete: {error:?}"))?
+}
+
 fn send_service_request(command: ServiceCommand) -> Result<ServiceResponse, String> {
     let data_dir = gitmanager_data_dir()?;
     let endpoint_path = data_dir.join(ENDPOINT_FILE);
@@ -2479,7 +3013,15 @@ fn send_service_request(command: ServiceCommand) -> Result<ServiceResponse, Stri
                 SERVICE_PROTOCOL_VERSION,
             ));
         }
-        return send_legacy_tcp_status(&endpoint);
+        if !endpoint.address.trim().is_empty() {
+            return send_legacy_tcp_status(&endpoint);
+        }
+        return send_legacy_local_status(&endpoint);
+    }
+
+    let expected_name = service_socket_name(&data_dir).0;
+    if endpoint.name != expected_name {
+        return Err("Service-control socket name does not match this user's GitManager data directory.".to_string());
     }
 
     let (connect_timeout, read_timeout) = match &command {
@@ -2488,72 +3030,19 @@ fn send_service_request(command: ServiceCommand) -> Result<ServiceResponse, Stri
         | ServiceCommand::Suspend { .. }
         | ServiceCommand::Resume
         | ServiceCommand::RequestScan
-        | ServiceCommand::RequestRemoteCheck => (
-            Duration::from_secs(2),
-            Duration::from_secs(3),
-        ),
-        ServiceCommand::CaptureRepositoryArchive { .. }
+        | ServiceCommand::RequestRemoteCheck => (Duration::from_secs(2), Duration::from_secs(3)),
+        ServiceCommand::GetRepositoryItemProperties { .. }
+        | ServiceCommand::CaptureRepositoryArchive { .. }
         | ServiceCommand::ListRepositoryArchives { .. }
         | ServiceCommand::RestoreRepositoryArchive { .. }
         | ServiceCommand::ConfigureArchiveCloudStorage { .. }
         | ServiceCommand::DisableArchiveCloudStorage { .. }
-        | ServiceCommand::SyncArchiveCloudStorage { .. } => (
-            Duration::from_secs(5),
-            Duration::from_secs(600),
-        ),
-        ServiceCommand::ConnectGitAccount { .. } => (
-            Duration::from_secs(5),
-            Duration::from_secs(300),
-        ),
-        _ => (
-            Duration::from_secs(5),
-            Duration::from_secs(90),
-        ),
+        | ServiceCommand::SyncArchiveCloudStorage { .. } => (Duration::from_secs(5), Duration::from_secs(600)),
+        ServiceCommand::ConnectGitAccount { .. } => (Duration::from_secs(5), Duration::from_secs(300)),
+        _ => (Duration::from_secs(5), Duration::from_secs(90)),
     };
 
-    let expected_name = service_socket_name(&data_dir).0;
-    if endpoint.name != expected_name {
-        return Err("Service-control socket name does not match this user's GitManager data directory.".to_string());
-    }
-    let request = ServiceRequest { token: endpoint.token, command };
-    let encoded = serde_json::to_vec(&request)
-        .map_err(|error| format!("Could not encode service-control request: {error}"))?;
-    if encoded.is_empty() || encoded.len() as u64 >= MAX_MESSAGE_BYTES {
-        return Err("Service-control request exceeded its size limit.".to_string());
-    }
-
-    #[cfg(windows)]
-    let (response_bytes, pipe_server_pid) = send_windows_service_frame(
-        &endpoint.name,
-        &encoded,
-        connect_timeout,
-        read_timeout,
-        matches!(&request.command, ServiceCommand::Status),
-    )?;
-
-    #[cfg(unix)]
-    let response_bytes = {
-        let mut stream = connect_service_local_socket(&endpoint.name, connect_timeout)
-            .map_err(|error| format!("Could not connect to GitManager core service: {error}"))?;
-        stream.set_recv_timeout(Some(read_timeout))
-            .map_err(|error| format!("Could not set service IPC receive timeout: {error}"))?;
-        stream.set_send_timeout(Some(Duration::from_secs(15)))
-            .map_err(|error| format!("Could not set service IPC send timeout: {error}"))?;
-        write_service_frame(&mut stream, &encoded)
-            .map_err(|error| format!("Could not send service-control request: {error}"))?;
-        read_service_frame(&mut stream)
-            .map_err(|error| format!("Could not read service-control response: {error}"))?
-    };
-
-    let response = finish_service_response(endpoint.version, &response_bytes)?;
-    #[cfg(windows)]
-    if !service_pipe_server_identity_matches(pipe_server_pid, response.status.process_id) {
-        return Err(format!(
-            "GitManager IPC peer identity mismatch: Windows named pipe is served by PID {pipe_server_pid}, but the authenticated status frame reported PID {}.",
-            response.status.process_id
-        ));
-    }
-    Ok(response)
+    send_persistent_service_request(&endpoint, command, connect_timeout, read_timeout)
 }
 
 #[cfg(any(windows, test))]
@@ -2577,6 +3066,13 @@ pub fn save_service_account_cache(payload: serde_json::Value) -> Result<(), Stri
 fn service_response_data(command: ServiceCommand, description: &str) -> Result<serde_json::Value, String> {
     let response = send_service_request(command)?;
     response.data.ok_or_else(|| format!("The core service returned no {description} payload."))
+}
+
+/// Sends a unified `repo` IPC query (`action: "repo"`) to `gitmanager.server`
+/// to retrieve repository overview, files, file content, commits, authors,
+/// pull requests, GitHub CLI settings, and local Git config settings.
+pub fn service_query_repo(query: serde_json::Value) -> Result<serde_json::Value, String> {
+	service_response_data(ServiceCommand::Repo { query }, "repository IPC query")
 }
 
 pub fn load_service_repository_overview(repo_path: String) -> Result<serde_json::Value, String> {
@@ -2629,6 +3125,13 @@ pub fn load_service_repository_files(
             branch,
         },
         "repository directory",
+    )
+}
+
+pub fn load_service_repository_item_properties(repo_path: String, relative_path: String) -> Result<serde_json::Value, String> {
+    service_response_data(
+        ServiceCommand::GetRepositoryItemProperties { repo_path, relative_path },
+        "repository item properties",
     )
 }
 
@@ -2745,6 +3248,14 @@ pub fn service_get_repository_index_generation() -> Result<serde_json::Value, St
 }
 pub fn service_load_indexed_repositories(filter_mode: String) -> Result<serde_json::Value, String> {
     service_response_data(ServiceCommand::LoadIndexedRepositories { filter_mode }, "indexed repository snapshot")
+}
+
+#[cfg(all(feature = "account-storage", feature = "repository-data", feature = "notification-storage", feature = "preferences-storage", feature = "task-manager"))]
+pub fn service_load_workspace_snapshot() -> Result<(ServiceStatus, serde_json::Value), String> {
+    let response = send_service_request(ServiceCommand::LoadWorkspaceSnapshot)?;
+    let data = response.data
+        .ok_or_else(|| "The core service returned no workspace snapshot payload.".to_string())?;
+    Ok((response.status, data))
 }
 
 pub fn service_load_repository_preferences(
@@ -3023,10 +3534,11 @@ pub fn report_service_start_failure(reason: &str) {
     );
 }
 
-fn launch_service_supervisor(helper: &Path, current_exe: &Path) -> Result<bool, String> {
+fn launch_service_supervisor(helper: &Path, current_exe: &Path, ui_process_id: u32) -> Result<bool, String> {
+    write_ui_connection_identity(current_exe, ui_process_id)?;
     let mut command = Command::new(helper);
     command
-        .arg("--supervise-service")
+        .arg("--supervise-server")
         .arg(current_exe)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -3039,7 +3551,7 @@ fn launch_service_supervisor(helper: &Path, current_exe: &Path) -> Result<bool, 
         .ok_or_else(|| "The GitManager service supervisor did not expose its startup channel.".to_string())?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     thread::Builder::new()
-        .name("gitmanager-service-supervisor-startup".to_string())
+        .name("gitmanager-server-supervisor-startup".to_string())
         .spawn(move || {
             let mut reader = std::io::BufReader::new(stdout);
             let mut line = String::new();
@@ -3085,27 +3597,18 @@ pub fn launch_supervisor(current_exe: &Path, args: &[std::ffi::OsString]) -> Res
     }
 
     let helper = find_crash_helper(current_exe);
-    let service_supervisor_started = if let Some(helper_path) = helper.as_ref() {
-        match launch_service_supervisor(helper_path, current_exe) {
-            Ok(started) => started,
-            Err(error) if cfg!(debug_assertions) => {
-                eprintln!("GitManager service supervisor could not start: {error}");
-                false
-            }
-            Err(error) => return Err(error),
-        }
-    } else {
-        false
-    };
 
-    if service_supervisor_started {
-        std::env::set_var("GITMANAGER_SERVICE_SUPERVISOR", "1");
-    }
-
-    // Keep Visual Studio attached to the real WebView host. The independent
-    // service supervisor above remains active even when the UI watchdog is
-    // intentionally bypassed for debugger sessions.
+    // Keep Visual Studio attached to the real UI host in debugger sessions.
+    // The service monitor still runs out-of-process and receives this UI PID.
     if supervisor_should_bypass() {
+        if let Some(helper) = helper.as_ref() {
+            if let Err(error) = launch_service_supervisor(helper, current_exe, std::process::id()) {
+                if !cfg!(debug_assertions) {
+                    return Err(error);
+                }
+                eprintln!("GitManager service supervisor could not start: {error}");
+            }
+        }
         return Ok(false);
     }
 
@@ -3114,7 +3617,12 @@ pub fn launch_supervisor(current_exe: &Path, args: &[std::ffi::OsString]) -> Res
     };
 
     let mut command = Command::new(helper);
-    command.arg("--supervise").arg(current_exe).arg("--").args(args);
+    command
+        .arg("--supervise")
+        .arg(current_exe)
+        .arg("--")
+        .args(args)
+        .env("GITMANAGER_UI_BUILD_SHA", SERVICE_BUILD_SHA);
     configure_detached_command(&mut command);
     let mut helper_process = command.spawn()
         .map_err(|error| format!("Could not start crash_helper: {error}"))?;
@@ -3136,7 +3644,8 @@ fn find_crash_helper(current_exe: &Path) -> Option<PathBuf> {
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let triple = host_target_triple();
 
-    let directories = vec![
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut directories = vec![
         executable_dir.to_path_buf(),
         executable_dir.join("resources"),
         executable_dir.join("Resources"),
@@ -3197,7 +3706,8 @@ fn find_core_service_executable(application: &Path) -> Option<PathBuf> {
     let executable_dir = application.parent()?;
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let triple = host_target_triple();
-    let directories = vec![
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut directories = vec![
         executable_dir.to_path_buf(),
         executable_dir.join("resources"),
         executable_dir.join("Resources"),
@@ -3221,10 +3731,10 @@ fn find_core_service_executable(application: &Path) -> Option<PathBuf> {
     }
 
     let names = [
-        format!("gitmanager.service{suffix}"),
-        format!("gitmanager.service-{triple}{suffix}"),
-        format!("gitmanager-service{suffix}"),
-        format!("gitmanager-service-{triple}{suffix}"),
+        format!("gitmanager.server{suffix}"),
+        format!("gitmanager.server-{triple}{suffix}"),
+        format!("gitmanager-server{suffix}"),
+        format!("gitmanager-server-{triple}{suffix}"),
     ];
     for directory in directories {
         for name in &names {
@@ -3242,8 +3752,8 @@ fn find_core_service_executable(application: &Path) -> Option<PathBuf> {
                         && path.file_name()
                             .and_then(|name| name.to_str())
                             .is_some_and(|name| {
-                                (name.starts_with("gitmanager.service-")
-                                    || name.starts_with("gitmanager-service-"))
+                                (name.starts_with("gitmanager.server-")
+                                    || name.starts_with("gitmanager-server-"))
                                     && name.ends_with(suffix)
                             })
                 })
@@ -3362,6 +3872,35 @@ fn open_core_service_log_streams() -> Result<(Stdio, Stdio), String> {
 
 /// Reads the PID recorded by the process that acquired the exclusive service lock.
 /// A stale value is ignored whenever the kernel lock is not currently held.
+#[cfg(feature = "task-manager")]
+pub fn service_get_task_manager_snapshot() -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::GetTaskManagerSnapshot, "TaskManager snapshot")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_enqueue_repo_task(payload: serde_json::Value) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::EnqueueRepoTask { payload }, "queued TaskManager task")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_cancel_repo_task(task_id: u64) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::CancelRepoTask { task_id }, "TaskManager cancellation result")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_reorder_repo_task(repo_key: String, task_id: u64) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::ReorderRepoTask { repo_key, task_id }, "TaskManager reorder result")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_set_task_queue_paused(paused: bool) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::SetTaskQueuePaused { paused }, "TaskManager queue state")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_revert_history_task(task_id: u64) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::RevertHistoryTask { task_id }, "TaskManager undo result")
+}
+#[cfg(feature = "task-manager")]
+pub fn service_redo_history_task(task_id: u64) -> Result<serde_json::Value, String> {
+    service_response_data(ServiceCommand::RedoHistoryTask { task_id }, "TaskManager redo result")
+}
+
 pub fn service_control_lock_owner_pid() -> Option<u32> {
     let path = gitmanager_data_dir().ok()?.join(LOCK_FILE);
     let mut value = String::new();
@@ -3415,9 +3954,140 @@ fn core_service_ready() -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct UiConnectionIdentity {
+    process_id: u32,
+    build_sha: String,
+    application_path: String,
+}
+
+fn ui_connection_identity_path() -> Result<PathBuf, String> {
+    Ok(gitmanager_data_dir()?.join(UI_CONNECTION_FILE))
+}
+
+fn write_ui_connection_identity(application: &Path, process_id: u32) -> Result<(), String> {
+    if process_id <= 1 {
+        return Err("Refusing to publish an invalid GitManager UI process ID.".to_string());
+    }
+    let ui_build_sha = std::env::var("GITMANAGER_UI_BUILD_SHA")
+        .unwrap_or_else(|_| SERVICE_BUILD_SHA.to_string());
+    if ui_build_sha != SERVICE_BUILD_SHA {
+        return Err(format!(
+            "crash_helper build identity mismatch (UI {ui_build_sha}, helper {SERVICE_BUILD_SHA}); rebuild the sidecars together."
+        ));
+    }
+    let application_path = fs::canonicalize(application)
+        .map_err(|error| format!("Could not resolve the main GitManager binary path: {error}"))?;
+    let identity = UiConnectionIdentity {
+        process_id,
+        build_sha: ui_build_sha,
+        application_path: application_path.to_string_lossy().into_owned(),
+    };
+    let path = ui_connection_identity_path()?;
+    write_private_json(&path, &identity)
+        .map_err(|error| format!("Could not publish the UI IPC identity: {error}"))
+}
+
+fn read_ui_connection_identity() -> Option<UiConnectionIdentity> {
+    let path = ui_connection_identity_path().ok()?;
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() > 16 * 1024 {
+        return None;
+    }
+    let identity: UiConnectionIdentity = serde_json::from_slice(&bytes).ok()?;
+    if identity.process_id <= 1 || identity.build_sha != SERVICE_BUILD_SHA {
+        return None;
+    }
+    let application = PathBuf::from(&identity.application_path);
+    if !process_executable_matches(identity.process_id, &application).ok()? {
+        return None;
+    }
+    Some(identity)
+}
+
+/// Validates the UI identity supplied to the service IPC startup mode.
+/// The build SHA is compiled into both executables; the OS process image query
+/// verifies that the PID currently refers to the supplied main binary.
+pub fn validate_service_client_identity(
+    process_id: u32,
+    build_sha: &str,
+    application: &Path,
+) -> Result<(), String> {
+    if process_id <= 1 {
+        return Err("The UI process ID is invalid.".to_string());
+    }
+    if build_sha != SERVICE_BUILD_SHA {
+        return Err(format!(
+            "UI/service build identity mismatch (UI {build_sha}, service {SERVICE_BUILD_SHA})."
+        ));
+    }
+    let expected = fs::canonicalize(application)
+        .map_err(|error| format!("Could not resolve the supplied main binary path: {error}"))?;
+    if !process_executable_matches(process_id, &expected)? {
+        return Err(format!(
+            "PID {process_id} is not running the supplied GitManager binary path."
+        ));
+    }
+    Ok(())
+}
+
+fn process_executable_matches(process_id: u32, expected: &Path) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        return windows_process::process_image_path_matches(process_id, expected);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let actual = fs::read_link(format!("/proc/{process_id}/exe"))
+            .map_err(|error| format!("Could not inspect UI process {process_id}: {error}"))?;
+        let actual = fs::canonicalize(&actual).unwrap_or(actual);
+        let expected = fs::canonicalize(expected).unwrap_or_else(|_| expected.to_path_buf());
+        return Ok(actual == expected);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut buffer = vec![0u8; 4096];
+        let length = unsafe {
+            proc_pidpath(
+                process_id as i32,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() as u32,
+            )
+        };
+        if length <= 0 {
+            return Err(format!("Could not inspect UI process {process_id} executable path."));
+        }
+        let actual = PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..length as usize]));
+        let actual = fs::canonicalize(&actual).unwrap_or(actual);
+        let expected = fs::canonicalize(expected).unwrap_or_else(|_| expected.to_path_buf());
+        return Ok(actual == expected);
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (process_id, expected);
+        Err("This platform cannot verify the UI executable identity.".to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "proc")]
+extern "C" {
+    fn proc_pidpath(pid: i32, buffer: *mut std::ffi::c_void, buffersize: u32) -> i32;
+}
+
 fn spawn_core_service_process(executable: &Path) -> Result<Child, String> {
     let (stdout, stderr) = open_core_service_log_streams()?;
     let mut command = Command::new(executable);
+    command.arg("--ipc");
+    if let Some(identity) = read_ui_connection_identity() {
+        command.arg(format!(
+            "-connect={}-{}-{}",
+            identity.process_id,
+            identity.build_sha,
+            identity.application_path,
+        ));
+    }
     command.stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr);
@@ -3659,7 +4329,8 @@ impl CoreServiceSupervisor {
                         let lock_path = gitmanager_data_dir()
                             .ok()
                             .map(|directory| directory.join(LOCK_FILE));
-                        let lock_released = lock_path.as_deref().is_some_and(|path| {
+                        #[cfg_attr(not(unix), allow(unused_mut))]
+                        let mut lock_released = lock_path.as_deref().is_some_and(|path| {
                             wait_for_exclusive_lock_release(path, Duration::from_secs(4))
                         });
 
@@ -3759,7 +4430,7 @@ impl CoreServiceSupervisor {
         }
         let Some(executable) = self.executable.as_ref() else {
             append_incident(
-                "crash_helper could not locate the packaged gitmanager.service executable",
+                "crash_helper could not locate the packaged gitmanager.server executable",
                 0,
                 None,
                 request_service_status(),
@@ -4069,12 +4740,14 @@ fn write_private_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<(
 	Ok(())
 }
 
-fn set_private_permissions(_path: &Path) -> std::io::Result<()> {
+fn set_private_permissions(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 
@@ -4219,6 +4892,22 @@ fn run_supervisor(arguments: Vec<std::ffi::OsString>) -> i32 {
             return 1;
         }
     };
+    let helper_executable = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            record_supervisor_start_failure(&format!("Could not resolve crash_helper executable: {error}"));
+            return 1;
+        }
+    };
+    if let Err(error) = launch_service_supervisor(&helper_executable, &application, pid) {
+        let _ = child.kill();
+        let _ = child.wait();
+        record_supervisor_start_failure(&format!("Could not start the independent GitManager service monitor: {error}"));
+        return 1;
+    }
+
     let started = Instant::now();
     let mut last_heartbeat: Option<Instant> = None;
     let mut stale_since: Option<Instant> = None;
@@ -4319,6 +5008,7 @@ fn run_supervisor(arguments: Vec<std::ffi::OsString>) -> i32 {
     }
 }
 
+#[cfg(any(windows, test))]
 fn windows_process_open_failure_means_running(error_code: u32) -> bool {
     // OpenProcess reports ERROR_INVALID_PARAMETER for a PID that no longer
     // exists. Access denied and other failures remain conservative: they do
@@ -4517,7 +5207,7 @@ fn supervised_service_process_is_running(
 fn run_service_supervisor(arguments: Vec<std::ffi::OsString>) -> i32 {
     suppress_windows_application_error_dialogs();
     let Some(application) = arguments.first().map(PathBuf::from) else {
-        eprintln!("crash_helper: --supervise-service requires the GitManager executable path.");
+        eprintln!("crash_helper: --supervise-server requires the GitManager executable path.");
         return 2;
     };
 
@@ -4703,9 +5393,9 @@ pub fn run_helper_from_args() -> i32 {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     if arguments.first().is_some_and(|argument| argument.to_string_lossy() == "--supervise") {
         run_supervisor(arguments.into_iter().skip(1).collect())
-    } else if arguments.first().is_some_and(|argument| argument.to_string_lossy() == "--supervise-service") {
+    } else if arguments.first().is_some_and(|argument| matches!(argument.to_string_lossy().as_ref(), "--supervise-server" | "--supervise-service")) {
         run_service_supervisor(arguments.into_iter().skip(1).collect())
-    } else if arguments.first().is_some_and(|argument| argument.to_string_lossy() == "--stop-service") {
+    } else if arguments.first().is_some_and(|argument| matches!(argument.to_string_lossy().as_ref(), "--stop-server" | "--stop-service")) {
         run_stop_service_command()
     } else {
         2
@@ -4777,7 +5467,7 @@ mod tests {
     #[test]
     fn installer_shutdown_waits_for_the_service_supervisor_lock_to_be_released() {
         let root = std::env::temp_dir()
-            .join(format!("gitmanager-service-supervisor-lock-{}", Uuid::new_v4()));
+            .join(format!("gitmanager-server-supervisor-lock-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).expect("create supervisor lock fixture directory");
         let path = root.join("service-supervisor.lock");
         let owner = OpenOptions::new()
@@ -4862,9 +5552,9 @@ mod tests {
         fs::create_dir_all(&root).expect("create sidecar fixture");
         let application = root.join(if cfg!(windows) { "gitmanager.exe" } else { "gitmanager" });
         let sidecar = root.join(if cfg!(windows) {
-            "gitmanager.service.exe"
+            "gitmanager.server.exe"
         } else {
-            "gitmanager.service"
+            "gitmanager.server"
         });
         fs::write(&sidecar, b"fixture").expect("write service sidecar fixture");
 
@@ -4892,7 +5582,7 @@ mod tests {
     #[test]
     fn new_service_status_reports_the_required_generation() {
         let path = std::env::temp_dir()
-            .join(format!("gitmanager-service-generation-{}.json", Uuid::new_v4()));
+            .join(format!("gitmanager-server-generation-{}.json", Uuid::new_v4()));
         let status = ServiceState::load(path.clone()).status("test");
         assert_eq!(status.service_generation, SERVICE_GENERATION);
         let _ = fs::remove_file(path);
@@ -5053,6 +5743,57 @@ mod tests {
     }
 
     #[test]
+    fn service_connect_identity_matches_the_running_executable() {
+        let executable = std::env::current_exe().expect("current test executable");
+        super::validate_service_client_identity(
+            std::process::id(),
+            super::SERVICE_BUILD_SHA,
+            &executable,
+        ).expect("current process identity should validate");
+        assert!(super::validate_service_client_identity(
+            std::process::id(),
+            "not-the-build-sha",
+            &executable,
+        ).is_err());
+    }
+
+    #[test]
+    fn persistent_service_session_echoes_request_ids_and_authenticates_requests() {
+        let persistence_path = std::env::temp_dir()
+            .join(format!("gitmanager-session-test-{}.json", Uuid::new_v4()));
+        let state = ServiceState::load(persistence_path.clone());
+        let scan_requested = std::sync::atomic::AtomicBool::new(false);
+        let remote_check_requested = std::sync::atomic::AtomicBool::new(false);
+        let remote_check_running = std::sync::atomic::AtomicBool::new(false);
+        let indexing = std::sync::atomic::AtomicBool::new(false);
+        let request = super::ServiceSessionRequest {
+            request_id: 73,
+            request: ServiceRequest {
+                token: "session-auth-token".to_string(),
+                command: ServiceCommand::Status,
+            },
+        };
+        let frame = serde_json::to_vec(&request).expect("encode persistent session request");
+        let (response, shutdown) = super::dispatch_service_session_frame(
+            Ok(frame),
+            "session-auth-token",
+            &state,
+            &scan_requested,
+            &remote_check_requested,
+            &remote_check_running,
+            &indexing,
+        );
+        assert!(!shutdown);
+        let response: super::ServiceSessionResponse = serde_json::from_slice(
+            &response.expect("persistent session response frame")
+        ).expect("decode persistent session response");
+        assert_eq!(response.request_id, 73);
+        assert!(response.response.ok);
+        assert_eq!(response.response.status.process_id, std::process::id());
+        let _ = fs::remove_file(persistence_path);
+    }
+
+    #[test]
     fn service_ipc_frames_round_trip_with_a_bounded_length_prefix() {
         let payload = br#"{"token":"abc","command":{"action":"status"}}"#;
         let mut encoded = Vec::new();
@@ -5195,6 +5936,19 @@ mod tests {
         };
         let read_file = serde_json::to_value(read_file).expect("encode repository file read request");
         assert_eq!(read_file["command"]["action"], "read_repository_file");
+        let repo_query = serde_json::to_value(ServiceRequest {
+            token: "test-token".to_string(),
+            command: ServiceCommand::Repo {
+                query: serde_json::json!({
+                    "userName": "kate-alt-69",
+                    "repoName": "GitManager",
+                    "target": "crates/gitmanager-ui",
+                    "getAll": true
+                }),
+            },
+        })
+        .expect("serialize repo IPC command");
+        assert_eq!(repo_query["command"]["action"], "repo");
         assert_eq!(read_file["command"]["relative_path"], "src/main.rs");
     }
 

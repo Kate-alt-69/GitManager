@@ -59,19 +59,22 @@ mod tests {
     fn legacy_worker_names_are_distinguished_from_the_current_service() {
         assert!(is_legacy_service_command(r"C:\GitManager\git-manager-service.exe"));
         assert!(is_legacy_service_command("/opt/gitmanager/git-manager-service"));
-        assert!(!is_legacy_service_command(r"C:\GitManager\gitmanager-service.exe"));
+        assert!(!is_legacy_service_command(r"C:\GitManager\gitmanager.server.exe"));
     }
 
     #[cfg(unix)]
     #[test]
     fn current_core_service_executable_names_are_detected() {
-        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager.service"));
-        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager.service --background"));
+        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager.server"));
+        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager.server --background"));
+        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager.server.exe"));
+        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager-server"));
+        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager-server.exe"));
         assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager.service.exe"));
-        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager-service"));
-        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager-service.exe"));
+        assert!(super::is_core_service_command(r"/opt/gitmanager/gitmanager.service"));
+        assert!(super::is_core_service_command(r"flatpak run --command=gitmanager.server com.gitmanager.desktop"));
         assert!(super::is_core_service_command(r"flatpak run --command=gitmanager.service com.gitmanager.desktop"));
-        assert!(!super::is_core_service_command(r"/opt/gitmanager/git-manager-service"));
+        assert!(!super::is_core_service_command(r"/opt/gitmanager/git-manager-server"));
     }
 
     #[cfg(target_os = "linux")]
@@ -81,7 +84,7 @@ mod tests {
         use std::path::Path;
 
         let command = linux_background_service_command(
-            Path::new("/app/bin/gitmanager.service"),
+            Path::new("/app/bin/gitmanager.server"),
             Some("com.gitmanager.desktop"),
             Some(Path::new("flatpak")),
         )
@@ -92,13 +95,13 @@ mod tests {
             vec![
                 "flatpak".to_string(),
                 "run".to_string(),
-                "--command=gitmanager.service".to_string(),
+                "--command=gitmanager.server".to_string(),
                 "com.gitmanager.desktop".to_string(),
             ]
         );
         let exec_start = systemd_exec_start(&command);
         assert!(exec_start.starts_with("\"flatpak\""));
-        assert!(!exec_start.contains("/app/bin/gitmanager.service"));
+        assert!(!exec_start.contains("/app/bin/gitmanager.server"));
     }
 
     #[cfg(target_os = "linux")]
@@ -108,7 +111,7 @@ mod tests {
         use std::path::Path;
 
         let command = linux_background_service_command(
-            Path::new("/usr/lib/gitmanager/gitmanager.service"),
+            Path::new("/usr/lib/gitmanager/gitmanager.server"),
             None,
             None,
         )
@@ -116,7 +119,7 @@ mod tests {
 
         assert_eq!(
             command,
-            vec!["/usr/lib/gitmanager/gitmanager.service".to_string()]
+            vec!["/usr/lib/gitmanager/gitmanager.server".to_string()]
         );
     }
 
@@ -127,7 +130,7 @@ mod tests {
         use std::path::Path;
 
         let error = linux_background_service_command(
-            Path::new("/app/bin/gitmanager.service"),
+            Path::new("/app/bin/gitmanager.server"),
             Some("com.gitmanager.desktop"),
             None,
         )
@@ -140,8 +143,8 @@ mod tests {
         assert!(is_legacy_service_command("/opt/gitmanager/git-manager-service"));
         assert!(is_legacy_service_command("--command=git-manager-service"));
         assert!(is_legacy_service_command(r"C:\\GitManager\\git-manager-service.exe"));
-        assert!(!is_legacy_service_command("/opt/gitmanager/gitmanager.service"));
-        assert!(!is_legacy_service_command("gitmanager-service"));
+        assert!(!is_legacy_service_command("/opt/gitmanager/gitmanager.server"));
+        assert!(!is_legacy_service_command("gitmanager-server"));
     }
 
 
@@ -156,7 +159,7 @@ fn is_legacy_service_command(command: &str) -> bool {
         }
         let normalized = argument.replace('\\', "/");
         let executable_name = normalized.rsplit('/').next().unwrap_or(&normalized);
-        matches!(executable_name, "git-manager-service" | "git-manager-service.exe")
+        matches!(executable_name, "git-manager-service" | "git-manager-service.exe" | "gitmanager-service" | "gitmanager-service.exe")
     })
 }
 
@@ -283,7 +286,7 @@ fn linux_background_service_command(
         return Ok(vec![
             flatpak.to_string_lossy().into_owned(),
             "run".to_string(),
-            "--command=gitmanager.service".to_string(),
+            "--command=gitmanager.server".to_string(),
             GITMANAGER_FLATPAK_APP_ID.to_string(),
         ]);
     }
@@ -314,7 +317,7 @@ fn resolve_background_service_executable(app_handle: &AppHandle) -> Result<PathB
 	let current_exe = std::env::current_exe()
 		.map_err(|error| format!("Could not resolve GitManager's executable: {error}"))?;
 	let suffix = if cfg!(windows) { ".exe" } else { "" };
-	let expected_name = format!("gitmanager.service{suffix}");
+	let expected_name = format!("gitmanager.server{suffix}");
 	let mut directories = Vec::new();
 
 	if let Some(parent) = current_exe.parent() {
@@ -336,8 +339,8 @@ fn resolve_background_service_executable(app_handle: &AppHandle) -> Result<PathB
 
 	for directory in &directories {
 		for direct_name in [
-			format!("gitmanager.service{suffix}"),
-			format!("gitmanager-service{suffix}"),
+			format!("gitmanager.server{suffix}"),
+			format!("gitmanager-server{suffix}"),
 		] {
 			let direct = directory.join(direct_name);
 			if direct.is_file() {
@@ -354,10 +357,10 @@ fn resolve_background_service_executable(app_handle: &AppHandle) -> Result<PathB
 							.and_then(|name| name.to_str())
 							.is_some_and(|raw| {
 								let name = raw.to_ascii_lowercase();
-								(name == format!("gitmanager.service{suffix}")
-									|| name == format!("gitmanager-service{suffix}")
-									|| name.starts_with("gitmanager.service-")
-									|| name.starts_with("gitmanager-service-"))
+								(name == format!("gitmanager.server{suffix}")
+									|| name == format!("gitmanager-server{suffix}")
+									|| name.starts_with("gitmanager.server-")
+									|| name.starts_with("gitmanager-server-"))
 									&& name.ends_with(suffix)
 							})
 				})
@@ -439,11 +442,13 @@ fn is_core_service_command(command: &str) -> bool {
     let executable_name = normalized.rsplit('/').next().unwrap_or(&normalized);
     matches!(
         executable_name,
-        "gitmanager.service"
+        "gitmanager.server"
+            | "gitmanager.server.exe"
+            | "gitmanager-server"
+            | "gitmanager-server.exe"
+            | "gitmanager.service"
             | "gitmanager.service.exe"
-            | "gitmanager-service"
-            | "gitmanager-service.exe"
-    ) || arguments.any(|argument| argument == "--command=gitmanager.service")
+    ) || arguments.any(|argument| argument == "--command=gitmanager.server" || argument == "--command=gitmanager.service")
 }
 
 #[cfg(windows)]
@@ -465,7 +470,7 @@ fn stop_outdated_core_service(reported_pid: u32) {
             let filter = format!("USERNAME eq {username}");
             // Installed builds use the dotted sidecar name; older development
             // builds used the hyphenated Cargo binary name.
-            for image_name in ["gitmanager.service.exe", "gitmanager-service.exe"] {
+            for image_name in ["gitmanager.server.exe", "gitmanager-server.exe", "gitmanager.service.exe", "gitmanager-service.exe"] {
                 let _ = hidden_command("taskkill.exe")
                     .args(["/FI", &filter, "/IM", image_name, "/T", "/F"])
                     .output();
@@ -522,13 +527,17 @@ fn service_startup_diagnostics(last_probe_error: Option<&str>) -> String {
     match read_service_log_tail() {
         Ok(log) if !log.trim().is_empty() => {
             let tail = log.lines().rev().take(14).collect::<Vec<_>>()
-                .into_iter().rev().collect::<Vec<_>>().join("\n");
-            details.push(format!("Recent gitmanager.service log:\n{tail}"));
+                .into_iter().rev().collect::<Vec<_>>().join("
+");
+            details.push(format!("Recent gitmanager.server log:
+{tail}"));
         }
         Ok(_) => details.push("The core service log is empty.".to_string()),
         Err(error) => details.push(format!("Could not read core service log: {error}")),
     }
-    details.join("\n\n")
+    details.join("
+
+")
 }
 
 /// Ensures the required repository/data engine is running before the UI becomes
@@ -602,7 +611,13 @@ pub fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> 
             "No process currently owns the service lock; crash_helper can retry service startup.".to_string()
         };
         let error = format!(
-            "GitManager core service did not become IPC-ready within {} seconds.\n\n{ownership}\n\n{}\n\nThe UI will not launch a duplicate service process.",
+            "GitManager core server did not become IPC-ready within {} seconds.
+
+{ownership}
+
+{}
+
+The UI will not launch a duplicate service process.",
             startup_wait.as_secs(),
             service_startup_diagnostics(last_probe_error.as_deref()),
         );
@@ -637,7 +652,9 @@ pub fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> 
 
     let mut child = command.spawn().map_err(|error| {
         format!(
-            "Could not start required GitManager core service at {}: {error}\n\n{}",
+            "Could not start required GitManager core server at {}: {error}
+
+{}",
             service_exe.display(),
             service_startup_diagnostics(last_probe_error.as_deref()),
         )
@@ -681,7 +698,11 @@ pub fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> 
             }
 
             let error = format!(
-                "GitManager core service process exited before becoming ready ({exit}).\n\n{}\n\nOpen Task Center → Service diagnostics for the full incident record.",
+                "GitManager core server process exited before becoming ready ({exit}).
+
+{}
+
+Open Task Center → Service diagnostics for the full incident record.",
                 service_startup_diagnostics(last_probe_error.as_deref()),
             );
             crash_helper::report_service_start_failure(&error);
@@ -690,7 +711,11 @@ pub fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> 
 
         if Instant::now() >= deadline {
             let error = format!(
-                "GitManager core service did not become ready within 20 seconds.\n\n{}\n\nThe UI will keep its existing repository index and allow a service retry.",
+                "GitManager core server did not become ready within 20 seconds.
+
+{}
+
+The UI will keep its existing repository index and allow a service retry.",
                 service_startup_diagnostics(last_probe_error.as_deref()),
             );
             crash_helper::report_service_start_failure(&error);
@@ -700,16 +725,21 @@ pub fn ensure_required_service(app_handle: AppHandle) -> Result<String, String> 
     }
 }
 
-/// Registers or starts the dedicated service executable. The service remains
+/// Registers or starts the dedicated server executable. The service remains
 /// independent from the Tauri UI and crash_helper process.
 pub fn register_os_background_service(app_handle: AppHandle) -> Result<String, String> {
     let service_exe = resolve_background_service_executable(&app_handle)?;
 
 	#[cfg(target_os = "windows")]
 	{
-		const TASK_NAME: &str = "GitManager Core Service";
+		const TASK_NAME: &str = "GitManager Core Server";
+		const LEGACY_TASK_NAME: &str = "GitManager Core Service";
 		const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 		const RUN_VALUE: &str = "GitManagerCoreService";
+
+		// Remove the previous Task Scheduler name so upgrades do not leave a stale task.
+		let _ = hidden_command("schtasks.exe").args(["/End", "/TN", LEGACY_TASK_NAME]).output();
+		let _ = hidden_command("schtasks.exe").args(["/Delete", "/TN", LEGACY_TASK_NAME, "/F"]).output();
 
 		// Clean up the legacy PR #9 Windows SCM service name if present.
 		let _ = hidden_command("sc.exe").args(["stop", "GitManagerUpdateSvc"]).output();
@@ -727,7 +757,7 @@ pub fn register_os_background_service(app_handle: AppHandle) -> Result<String, S
 			r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>GitManager per-user background repository, watcher, and archive service.</Description>
+    <Description>GitManager per-user background repository, watcher, and archive server.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -808,7 +838,7 @@ pub fn register_os_background_service(app_handle: AppHandle) -> Result<String, S
 					.output();
 			}
 			return Ok(format!(
-				"Registered GitManager Core Service via Windows Task Scheduler (unlimited runtime, battery-safe) at {}.",
+				"Registered GitManager Core Server via Windows Task Scheduler (unlimited runtime, battery-safe) at {}.",
 				service_exe.display()
 			));
 		}
@@ -839,13 +869,13 @@ pub fn register_os_background_service(app_handle: AppHandle) -> Result<String, S
 				detail.into_owned()
 			};
 			return Err(format!(
-				"Could not register GitManager Core Service for Windows sign-in: {}",
+				"Could not register GitManager Core Server for Windows sign-in: {}",
 				detail.trim()
 			));
 		}
 
 		return Ok(format!(
-			"Registered GitManager Core Service via Windows User Startup (HKCU Run) at {}.",
+			"Registered GitManager Core Server via Windows User Startup (HKCU Run) at {}.",
 			service_exe.display()
 		));
 	}
@@ -916,7 +946,7 @@ WantedBy=default.target
                     .to_string(),
             );
         }
-        return Ok(format!("Registered and started the independent Linux systemd service at {}.", service_exe.display()));
+        return Ok(format!("Registered and started the independent Linux systemd server at {}.", service_exe.display()));
     }
 
     #[cfg(target_os = "macos")]
@@ -1013,12 +1043,20 @@ pub fn is_os_service_registered() -> (bool, String) {
 			return (true, "Windows Service (SCM)".to_string());
 		}
 		if hidden_command("schtasks.exe")
-			.args(["/Query", "/TN", "GitManager Core Service"])
+			.args(["/Query", "/TN", "GitManager Core Server"])
 			.output()
 			.map(|out| out.status.success())
 			.unwrap_or(false)
 		{
 			return (true, "Windows Task Scheduler (user logon)".to_string());
+		}
+		if hidden_command("schtasks.exe")
+			.args(["/Query", "/TN", "GitManager Core Service"])
+			.output()
+			.map(|out| out.status.success())
+			.unwrap_or(false)
+		{
+			return (true, "Windows Task Scheduler (legacy user logon)".to_string());
 		}
 		if hidden_command("reg.exe")
 			.args([
@@ -1063,10 +1101,10 @@ pub fn unregister_os_background_service() -> Result<String, String> {
 	#[cfg(target_os = "windows")]
 	{
 		let _ = hidden_command("schtasks.exe")
-			.args(["/End", "/TN", "GitManager Core Service"])
+			.args(["/End", "/TN", "GitManager Core Server"])
 			.output();
 		let _ = hidden_command("schtasks.exe")
-			.args(["/Delete", "/TN", "GitManager Core Service", "/F"])
+			.args(["/Delete", "/TN", "GitManager Core Server", "/F"])
 			.output();
 		let _ = hidden_command("reg.exe")
 			.args([
@@ -1083,7 +1121,9 @@ pub fn unregister_os_background_service() -> Result<String, String> {
 		let _ = hidden_command("sc.exe")
 			.args(["delete", "GitManagerCoreService"])
 			.output();
-		return Ok("Removed GitManager Core Service Windows startup registration.".to_string());
+		let _ = hidden_command("schtasks.exe").args(["/End", "/TN", "GitManager Core Service"]).output();
+		let _ = hidden_command("schtasks.exe").args(["/Delete", "/TN", "GitManager Core Service", "/F"]).output();
+		return Ok("Removed GitManager Core Server Windows startup registration.".to_string());
 	}
 
 	#[cfg(target_os = "linux")]

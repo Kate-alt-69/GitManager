@@ -1,74 +1,72 @@
-# GitManager platform UI boundary
+# GitManager UI platform boundary
 
-Status: documented integration seam; wl_ui is not wired into this repository.
+## Chosen UI foundation
 
-## Latest wl_ui state checked
+GitManager's replacement interface uses **GPUI + GPUI Kit**.
 
-The latest visible WinLook commit reviewed for this boundary is
-`e803ec4e919a00c881dd5b3429a79b0293e74457` (2026-11-13), which split the
-facade into explicit platform modules and isolated the Windows 10 / Windows 11
-toolchain paths. The current `rust/library/wl_ui` package is `0.1.0-alpha.1`.
+- GPUI provides the native desktop window and rendering runtime.
+- GPUI Kit provides the styled component system, theme tokens, accessibility
+  primitives, overlays, inputs, navigation, and layout components.
+- GitManager owns its product layout, information hierarchy, copy, and
+  interaction rules. The component library is a foundation, not a template
+  that dictates the product UI.
 
-The facade exposes these feature-gated renderer modules:
+The implementation lives in `crates/gitmanager-ui`.
 
-- `wl_ui::windows10` — lightweight native Win32 / User32.
-- `wl_ui::windows11` — native WinUI 3 / Windows Reactor.
-- `wl_ui::tauri2` — optional adapter for an existing Tauri 2 app.
-- `wl_ui::windows7`, `wl_ui::windows8`, and `wl_ui::windows81` — experimental
-  classic Win32 route.
+## Main and Mini
 
-The platform-neutral model exports `UiApplication`, `UiPage`,
-`UiWindowConfig`, and `UiError`. The current README/source describes the
-application shell and page navigation model. It does not yet expose a Styling
-API, theme tokens, control styling contract, or a production layout/control
-toolkit. The missing Styling API is an explicit blocker for GitManager's native
-UI migration.
+There are two presentation modes, not two separate clients:
 
-## Intended target selection
+- **Main** is the full productivity workspace: Repositories, Activity,
+  Accounts, Settings, and About.
+- **Mini** is a compact contextual surface for operation progress,
+  notifications, confirmations, and recovery actions. Mini shares the same
+  application state and backend operations as Main.
 
-- **Windows 10:** use the explicit `windows10` feature and native Win32/User32.
-- **Windows 11:** use the explicit `windows11` feature and native WinUI 3 /
-  Windows Reactor.
-- **Linux and macOS:** continue using GitManager's existing Tauri 2 host.
-  Windows-only wl_ui modules must not be resolved or compiled for these targets.
+Mini surfaces must be event-driven. Do not keep a second polling loop or
+duplicate Git state in the popup process.
 
-Renderer selection is explicit Cargo feature selection in the consuming
-application. GitManager must not assume that wl_ui automatically chooses a
-backend at runtime.
+## Backend integration boundary
 
-## Integration boundary
+The current production host is Tauri and still owns the UI command bridge and
+the crash-supervisor heartbeat. The first GPUI shell is deliberately added
+alongside it. Do not remove the Tauri runtime or its watchdog integration until
+the equivalent GPUI host adapter is implemented and tested.
 
-Keep GitManager's repository scanner, Git operations, account providers,
-repository-local preferences, update service, and cleaner commands in the Rust
-application backend. A host adapter should consume those operations through a
-narrow interface; repository logic must not move into renderer-specific pages.
+The migration must preserve the existing Rust core and service as the source
+of truth. UI-facing operations should be moved behind a host-neutral Rust
+interface rather than reimplemented in GPUI views.
 
-Do not integrate the current `wl_ui::tauri2::attach` yet. Its implementation
-creates a new `wl-ui` webview window rather than adapting GitManager's existing
-main window. Using it as-is risks a duplicate window and does not provide the
-missing Styling API. Do not call the standalone WinLook Manager model or
-renderer entry points: those create WinLook's Manager shell, not GitManager's
-repository dashboard.
+## WinLook relationship
 
-The integration should wait for both:
+WinLook's `wl_ui` remains a possible future platform adapter for native
+Windows-specific surfaces. It is not a dependency of the GPUI UI foundation,
+and GitManager must not couple its shared UI state or business logic to it.
 
-1. A documented Styling API covering theme/style selection, color and
-   typography tokens, spacing, layout, and control states.
-2. A host-adapter contract that attaches to GitManager's existing application
-   window without starting a second window or duplicate command runtime.
+## Design constraints
 
-Until both are available, Tauri remains the buildable host on all CI targets.
-This is deliberate staging, not a claim that GitManager already uses wl_ui.
+- Prioritize dense, readable workspaces over decorative cards and oversized
+  empty areas.
+- Use clear hierarchy, restrained borders, compact spacing, and predictable
+  navigation.
+- Settings must be grouped by task and expose actual persisted preferences;
+  avoid placeholder toggles and fake controls.
+- About must show real build/version metadata, license, and useful project
+  links, without promotional filler.
+- Mini must have a clear title, concise context, one primary action, and a
+  safe dismissal path. Destructive recovery must require explicit user intent.
+- Respect keyboard navigation, accessible names, focus, and reduced-motion
+  preferences.
+- Avoid background polling when events or service subscriptions are available.
 
-## Required checks when the API arrives
+## Migration checklist
 
-- Windows 10: compile and runtime-test the `windows10` host.
-- Windows 11: compile and runtime-test the `windows11` host.
-- Linux and macOS: build without Windows-only wl_ui or Windows Reactor
-  dependencies.
-- Run the same scanner, preferences, account, cleaner, and background-service
-  tests against each supported host.
-- Verify one GitManager application window and one command runtime per process.
-- Verify the Styling API preserves GitManager's repository cards, branch
-  navigation, CI status, and commit hover details rather than replacing them
-  with WinLook's placeholder Manager navigation.
+1. Establish the GPUI Main shell and Mini surface.
+2. Define host-neutral UI/service contracts for repositories, preferences,
+   accounts, notifications, tasks, and recovery.
+3. Port Settings and About to real persisted/runtime metadata.
+4. Connect repository browsing and operations to the existing Rust service.
+5. Add native notification-area/tray integration per platform.
+6. Switch the packaged application entry point to GPUI only after service
+   heartbeat, recovery supervision, file dialogs, and packaging are verified.
+7. Remove the old webview frontend after parity checks pass.

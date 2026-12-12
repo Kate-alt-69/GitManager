@@ -107,6 +107,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         hooks = (ROOT / "src-tauri" / "windows" / "hooks.nsh").read_text(encoding="utf-8")
 
         self.assertIn(r'USERNAME eq $%USERDOMAIN%\$%USERNAME%', hooks)
+        self.assertIn('schtasks.exe" /End /TN "GitManager Core Server"', hooks)
         self.assertIn('schtasks.exe" /End /TN "GitManager Core Service"', hooks)
         self.assertIn('"$R7" --stop-service', hooks)
         self.assertLess(hooks.index('"$R7" --stop-service'), hooks.index("legacy_process_cleanup:"))
@@ -116,18 +117,23 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
             "crash_helper-x86_64-pc-windows-msvc.exe",
             "crash_helper-i686-pc-windows-msvc.exe",
             "crash_helper-aarch64-pc-windows-msvc.exe",
+            "gitmanager.server.exe",
+            "gitmanager.server-x86_64-pc-windows-msvc.exe",
+            "gitmanager.server-i686-pc-windows-msvc.exe",
+            "gitmanager.server-aarch64-pc-windows-msvc.exe",
             "gitmanager.service.exe",
             "gitmanager.service-x86_64-pc-windows-msvc.exe",
             "gitmanager.service-i686-pc-windows-msvc.exe",
             "gitmanager.service-aarch64-pc-windows-msvc.exe",
-            "gitmanager-service.exe",
-            "git-manager-service.exe",
+            "gitmanager-server.exe",
+            "git-manager-server.exe",
         ):
             self.assertIn(f'/IM "{image}"', hooks)
+        self.assertIn('schtasks.exe" /Delete /TN "GitManager Core Server" /F', hooks)
         self.assertIn('schtasks.exe" /Delete /TN "GitManager Core Service" /F', hooks)
         self.assertIn('$UpdateMode <> 1', hooks)
         self.assertIn(r'IfFileExists "$INSTDIR\crash_helper.exe"', hooks)
-        self.assertIn(r'IfFileExists "$INSTDIR\gitmanager.service.exe"', hooks)
+        self.assertIn(r'IfFileExists "$INSTDIR\gitmanager.server.exe"', hooks)
         self.assertIn(r'StrCpy $0 "$INSTDIR\resources\python\python.exe"', hooks)
         self.assertIn('IfFileExists "$0" 0 python_runtime_missing', hooks)
         self.assertIn('"$R7" --stop-service', hooks)
@@ -178,25 +184,37 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
 
         self.assertNotIn("services", desktop)
         self.assertNotIn("services", store)
+        self.assertIn('"gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe"', build_source)
         self.assertIn('"gitmanager.service.exe": sidecar_dir / f"gitmanager.service-{triple}.exe"', build_source)
+        self.assertIn('"binaries/gitmanager.service"', (ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+        self.assertIn('"gitmanager.server.exe"', store_source)
         self.assertIn('"gitmanager.service.exe"', store_source)
-        self.assertIn('"/SC", "ONLOGON"', watcher_source)
+        self.assertIn('"gitmanager.service"', (ROOT / "tools" / "package_flatpak.py").read_text(encoding="utf-8"))
+        self.assertIn('"/Create", "/TN", TASK_NAME, "/XML"', watcher_source)
+        self.assertIn("<LogonTrigger>", watcher_source)
+        self.assertIn("<RunLevel>LeastPrivilege</RunLevel>", watcher_source)
         self.assertIn("git-manager.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("git-manager-service.exe", desktop["msi"]["detectRunningProcesses"])
+        self.assertIn("git-manager-server.exe", desktop["msi"]["detectRunningProcesses"])
         self.assertIn("gitmanager.exe", desktop["msi"]["detectRunningProcesses"])
         self.assertIn("crash_helper.exe", desktop["msi"]["detectRunningProcesses"])
+        self.assertIn("gitmanager.server.exe", desktop["msi"]["detectRunningProcesses"])
         self.assertIn("gitmanager.service.exe", desktop["msi"]["detectRunningProcesses"])
-        self.assertIn("gitmanager-service.exe", desktop["msi"]["detectRunningProcesses"])
+        self.assertIn("gitmanager-server.exe", desktop["msi"]["detectRunningProcesses"])
         for sidecar in (
             "crash_helper-x86_64-pc-windows-msvc.exe",
             "crash_helper-i686-pc-windows-msvc.exe",
             "crash_helper-aarch64-pc-windows-msvc.exe",
+            "gitmanager.server-x86_64-pc-windows-msvc.exe",
+            "gitmanager.server-i686-pc-windows-msvc.exe",
+            "gitmanager.server-aarch64-pc-windows-msvc.exe",
             "gitmanager.service-x86_64-pc-windows-msvc.exe",
             "gitmanager.service-i686-pc-windows-msvc.exe",
             "gitmanager.service-aarch64-pc-windows-msvc.exe",
         ):
             self.assertIn(sidecar, desktop["msi"]["detectRunningProcesses"])
         self.assertIn("GitManager Background Service", watcher_source)
+        self.assertIn("GitManager Core Server", watcher_source)
+        self.assertIn("GitManager Core Service", watcher_source)
         self.assertIn("gitmanager-updater.service", watcher_source)
         self.assertIn("com.gitmanager.updater", watcher_source)
         startup = watcher_source.split("pub fn ensure_required_service", 1)[1]
@@ -238,26 +256,17 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         )[0]
         self.assertIn("spawn_blocking(crash_helper::request_service_status)", status_command)
 
-    def test_ui_watchdog_heartbeat_runs_on_the_webview_event_loop(self):
-        ui = (ROOT / "frontend" / "components" / "gitmanager-app.tsx").read_text(encoding="utf-8")
-        app = (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
-
-        gitmanager_app = ui.split("export function GitManagerApp()", 1)[1]
-        self.assertIn('invoke("report_ui_heartbeat")', gitmanager_app)
-        self.assertIn("window.setInterval(reportHeartbeat, 3000)", gitmanager_app)
-        self.assertIn("window.clearInterval(heartbeat)", gitmanager_app)
-
-        heartbeat_command = app.split("async fn report_ui_heartbeat", 1)[1].split(
-            "fn resume_background_service", 1
-        )[0]
-        self.assertIn("spawn_blocking(crash_helper::report_ui_heartbeat_from_env)", heartbeat_command)
-        self.assertNotIn("gitmanager-native-supervisor-heartbeat", app)
-        self.assertIn("frozen WebView cannot keep the watchdog falsely healthy", app)
+    def test_ui_watchdog_heartbeat_runs_in_the_native_gpui_process(self):
+        ui = (ROOT / "crates" / "gitmanager-ui" / "src" / "main.rs").read_text(encoding="utf-8")
+        self.assertIn("gitmanager-ui-heartbeat", ui)
+        self.assertIn("crash_helper::report_ui_heartbeat_from_env()", ui)
+        self.assertIn("Duration::from_secs(3)", ui)
+        self.assertIn("crash_helper::report_ui_shutdown_from_env()", ui)
+        self.assertNotIn("frontend/lib/runtime-bridge.tsx", ui)
 
     def test_service_diagnostics_include_crash_helper_incident_history(self):
         helper = (ROOT / "crates" / "crash-helper" / "src" / "lib.rs").read_text(encoding="utf-8")
         app = (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
-        ui = (ROOT / "frontend" / "components" / "service-manager-page.tsx").read_text(encoding="utf-8")
 
         self.assertIn("pub fn read_service_incident_tail()", helper)
         self.assertIn("crash_helper.jsonl", helper)
@@ -266,7 +275,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         )[0]
         self.assertIn("crash_helper::read_service_incident_tail()", diagnostics)
         self.assertIn("CRASH_HELPER INCIDENT HISTORY", diagnostics)
-        self.assertIn("crash_helper incident history", ui.lower())
+        self.assertIn("read_service_log_tail,", app)
 
     def test_crash_helper_replaces_obsolete_services_and_recovers_unresponsive_children(self):
         helper = (ROOT / "crates" / "crash-helper" / "src" / "lib.rs").read_text(encoding="utf-8")
@@ -314,8 +323,10 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertNotIn("services", desktop)
         self.assertNotIn("services", store)
         watcher = (ROOT / "src-tauri" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
-        self.assertIn('args(["/Create", "/SC", "ONLOGON",', watcher)
-        self.assertIn('args(["/RL", "LIMITED", "/F"])', watcher)
+        self.assertIn('args(["/Create", "/TN", TASK_NAME, "/XML"])', watcher)
+        self.assertIn("<LogonTrigger>", watcher)
+        self.assertIn("<RunLevel>LeastPrivilege</RunLevel>", watcher)
+        self.assertIn("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>", watcher)
         self.assertIn(".config/systemd/user", watcher)
         self.assertIn("Library/LaunchAgents", watcher)
 
@@ -349,10 +360,12 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('"--default-branch=stable"', source)
         self.assertIn('str(repo), str(bundle), APP_ID, "stable"', source)
 
-    def test_flatpak_stream_builds_only_the_deb_bundle(self):
+    def test_gpui_build_rejects_store_bundle_until_native_packaging_is_wired(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
-        self.assertIn('bundle_formats="deb"', source)
-        self.assertIn('cmd.extend(["--bundles", bundle_formats])', source)
+        main = source.split("def main() -> int:", 1)[1]
+        self.assertIn('if args.mode == "build" and args.store_target:', main)
+        self.assertIn("GPUI store packaging is not wired yet.", main)
+        self.assertIn('choices=["gpui"]', main)
 
     def test_flatpak_is_limited_to_runtime_architectures_and_checks_deb_arch(self):
         build_source = (ROOT / "build.py").read_text(encoding="utf-8")
@@ -367,22 +380,58 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertNotIn("dispatch_build_matrix", source)
         self.assertNotIn("dispatch_store_build", source)
 
-    def test_windows_installer_build_invokes_mpdev_for_both_formats(self):
+    def test_gpui_build_rejects_installer_until_native_packaging_is_wired(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
-        self.assertIn("build_master_packager_installers(project_root, manifest)", source)
-        self.assertIn("prepare_master_packager_manifest(project_root)", source)
-        self.assertIn('command.extend(["tauri", "bundle", "--target", target.triple])', source)
-        self.assertIn('package_config["outputTypes"] = ["msi", "msix"]', source)
-        self.assertIn("MPDEV is the required", source)
+        main = source.split("def main() -> int:", 1)[1]
+        runner = source.split("def run_build_or_dev(", 1)[1].split('@tracked_work("Build command")', 1)[0]
+        self.assertIn('if args.mode == "build" and args.build_type == "installer":', main)
+        self.assertIn("The native GPUI installer pipeline is not wired yet.", main)
+        self.assertIn("GPUI installer packaging is not wired yet.", runner)
+        self.assertIn('"-p", "gitmanager-ui"', source)
 
-    def test_workspace_libraries_and_binaries_compile_before_sidecar_staging(self):
+    def test_gpui_build_is_package_scoped_and_builds_all_runtime_binaries(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
         sidecar_builder = source.split("def build_gitm_sidecar(", 1)[1].split(
             '@tracked_work("Rust target components")', 1
         )[0]
-        self.assertIn('command.extend(["build", "--workspace", "--lib", "--bins"])', sidecar_builder)
-        for binary in ("gitm", "gitmanager-setup", "crash_helper", "gitmanager-service"):
+        self.assertIn('if ui_backend == "gpui":', sidecar_builder)
+        self.assertIn('"gitmanager-ui"', sidecar_builder)
+        self.assertIn('"-p", "gitmanager-ui"', sidecar_builder)
+        self.assertIn('"-p", "gitmanager-server"', sidecar_builder)
+        self.assertIn('else:\n        command.extend(["--workspace", "--lib", "--bins"])', sidecar_builder)
+        for binary in ("gitm", "crash_helper", "gitmanager-server"):
             self.assertIn(binary, sidecar_builder)
+        self.assertNotIn('"gitmanager-setup"', sidecar_builder)
+        self.assertIn('elif "windows" not in binary_triple:', sidecar_builder)
+
+    def test_gpui_is_the_default_app_backend_and_publishes_one_ui_binary(self):
+        source = (ROOT / "build.py").read_text(encoding="utf-8")
+        parser = source.split("def main() -> int:", 1)[1]
+        publish = source.split("def publish_build_outputs(", 1)[1].split(
+            '@tracked_work("Package local target")', 1
+        )[0]
+        self.assertIn('choices=["gpui"]', parser)
+        self.assertNotIn('choices=["gpui", "tauri"]', parser)
+        self.assertIn('default="gpui"', parser)
+        self.assertIn('default="app"', parser)
+        self.assertIn('sidecar_dir / f"gitmanager-{target.triple}{suffix}"', publish)
+        self.assertIn('main_name = f"gitmanager{suffix}"', publish)
+        self.assertIn('sidecar_names = [', publish)
+        gpui_publish = publish.split('if ui_backend == "gpui":', 1)[1].split(
+            '        else:\n            main_name = f"gitmanager{suffix}"', 1
+        )[0]
+        self.assertNotIn('gitmanager-setup', gpui_publish)
+        self.assertIn('if target.platform != "windows":', gpui_publish)
+        self.assertIn('"ui": ui_backend', publish)
+        self.assertIn('sidecar_dir / f"gitmanager-{triple}.exe"', source)
+        stage = source.split("def stage_windows_mpdev_package(", 1)[1].split(
+            "def resolve_build_sha(", 1
+        )[0]
+        self.assertIn('destination = staging / name if ui_backend == "gpui" else resources / name', stage)
+        self.assertIn('sidecar_paths = (', stage)
+        self.assertIn('if ui_backend == "gpui"', stage)
+        self.assertIn('ui_backend="gpui"', source)
+        self.assertIn('app_package = "gitmanager-ui" if ui_backend == "gpui" else "git-manager"', source)
 
     def test_installer_pipeline_compiles_every_selected_target_before_packaging(self):
         source = (ROOT / "build.py").read_text(encoding="utf-8")
@@ -518,19 +567,20 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn(r"$localappdata\kastrick's_software\${productname}", template.lower())
         self.assertNotEqual(msi_install_dir, r"%localappdata%\kastrick's_software\gitmanager")
 
-    def test_first_run_setup_registers_the_per_user_service_task_without_duplicate_launch(self):
-        app = (ROOT / "frontend" / "components" / "gitmanager-app.tsx").read_text(encoding="utf-8")
+    def test_first_run_setup_companion_and_per_user_service_registration_remain_available(self):
+        hook = (ROOT / "frontend" / "lib" / "use-gitmanager.ts").read_text(encoding="utf-8")
+        app = (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
         watcher = (ROOT / "src-tauri" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
-        setup_dialog = app.split("function SetupDialog", 1)[1].split("const MemoRepositoryPage", 1)[0]
         windows_registration = watcher.split('#[cfg(target_os = "windows")]', 1)[1].split('#[cfg(target_os = "linux")]', 1)[0]
 
-        self.assertIn("const [startServiceAtSignIn, setStartServiceAtSignIn] = useState(true)", setup_dialog)
-        self.assertIn('invoke("control_background_service", { installOsService: true })', setup_dialog)
-        self.assertIn("Start the GitManager core service when I sign in", setup_dialog)
+        self.assertIn('"is_setup_mode"', hook)
+        self.assertIn('"launch_first_run_setup"', hook)
+        self.assertIn("async fn control_background_service", app)
+        self.assertIn("control_background_service,", app)
         self.assertIn("service_control_lock_is_held()", windows_registration)
         self.assertLess(
             windows_registration.index("let service_already_running"),
-            windows_registration.index('args(["/Run", "/TN", task_name])'),
+            windows_registration.index('args(["/Run", "/TN", TASK_NAME])'),
         )
         self.assertIn("if !service_already_running", windows_registration)
 
@@ -618,8 +668,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         core_library = (ROOT / "crates" / "gitmanager-core" / "src" / "lib.rs").read_text(encoding="utf-8")
         core_preferences = (ROOT / "crates" / "gitmanager-core" / "src" / "app_preferences.rs").read_text(encoding="utf-8")
         desktop_manifest = (ROOT / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
-        service_manifest = (ROOT / "crates" / "git-manager-service" / "Cargo.toml").read_text(encoding="utf-8")
-        archive_watcher = (ROOT / "crates" / "git-manager-service" / "src" / "archive_watcher.rs").read_text(encoding="utf-8")
+        service_manifest = (ROOT / "crates" / "git-manager-server" / "Cargo.toml").read_text(encoding="utf-8")
+        archive_watcher = (ROOT / "crates" / "git-manager-server" / "src" / "archive_watcher.rs").read_text(encoding="utf-8")
         crash_helper_manifest = (ROOT / "crates" / "crash-helper" / "Cargo.toml").read_text(encoding="utf-8")
         desktop_source = (ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
 
@@ -649,7 +699,7 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertIn('notification-storage = ["core-service"]', crash_helper_manifest)
         self.assertIn('preferences-storage = ["core-service"]', crash_helper_manifest)
         self.assertIn('archive-operations = ["repository-data", "dep:gitmanager-archive"]', crash_helper_manifest)
-        self.assertIn('features = ["account-storage", "repository-data", "notification-storage", "preferences-storage", "archive-operations", "provider-sync"]', service_manifest)
+        self.assertIn('features = ["account-storage", "repository-data", "notification-storage", "preferences-storage", "archive-operations", "provider-sync", "task-manager"]', service_manifest)
         self.assertIn("crash_helper::load_service_account_cache", desktop_source)
         self.assertIn("crash_helper::service_connect_git_account", desktop_source)
         self.assertNotIn("gitmanager_core::account_store::save_account(", desktop_source)
@@ -732,8 +782,8 @@ class WindowsPackagingConfigurationTests(unittest.TestCase):
         self.assertNotIn("gitmanager_core::account_store::save_account(", desktop_source)
 
         desktop_watcher = (ROOT / "src-tauri" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
-        service_source = (ROOT / "crates" / "git-manager-service" / "src" / "background_service.rs").read_text(encoding="utf-8")
-        service_watcher = (ROOT / "crates" / "git-manager-service" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
+        service_source = (ROOT / "crates" / "git-manager-server" / "src" / "background_service.rs").read_text(encoding="utf-8")
+        service_watcher = (ROOT / "crates" / "git-manager-server" / "src" / "watcher_service.rs").read_text(encoding="utf-8")
         self.assertIn("crash_helper::with_repository_operation_lock", service_watcher)
         self.assertIn("check_single_repo_for_remote_update_locked", service_watcher)
         self.assertIn("apply_repository_update_locked", service_watcher)
@@ -901,6 +951,28 @@ class BuildProgressReportingTests(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "Download ended early"):
                     BUILD._download_response_to_file(response, destination)
 
+
+    def test_gpui_binary_name_and_windows_icon_resource_linking(self):
+        cargo = (ROOT / "crates" / "gitmanager-ui" / "Cargo.toml").read_text(encoding="utf-8")
+        build_rs = (ROOT / "crates" / "gitmanager-ui" / "build.rs").read_text(encoding="utf-8")
+        self.assertIn('name = "gitmanager"\npath = "src/main.rs"', cargo)
+        self.assertIn('build_windows_resources(&icon_bytes, &manifest_bytes)', build_rs)
+        self.assertIn('append_resource(&mut output, 3, resource_id', build_rs)
+        self.assertIn('append_resource(&mut output, 14, 101', build_rs)
+        self.assertIn('append_resource(&mut output, 24, 1', build_rs)
+        self.assertIn('gitmanager.res', build_rs)
+        self.assertIn('rustc-link-arg-bin=gitmanager=', build_rs)
+        self.assertNotIn('Command::new(compiler)', build_rs)
+        self.assertNotIn('rustc-link-arg-bin=gitmanager-ui=', build_rs)
+        self.assertNotIn('/WIN32ICON:', build_rs)
+
+    def test_first_run_registers_a_per_user_background_server_on_supported_platforms(self):
+        registration = (ROOT / "crates" / "git-manager-server" / "src" / "service_registration.rs").read_text(encoding="utf-8")
+        ui = (ROOT / "crates" / "gitmanager-ui" / "src" / "main_view.rs").read_text(encoding="utf-8")
+        for marker in ("schtasks.exe", "systemctl", "launchctl", "LaunchAgents", "systemd"):
+            self.assertIn(marker, registration)
+        self.assertIn("--install-user-service", ui)
+        self.assertIn("first_run_complete = true", ui)
 
 if __name__ == "__main__":
     unittest.main()

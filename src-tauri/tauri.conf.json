@@ -62,6 +62,7 @@
       "binaries/gitm",
       "binaries/gitmanager-setup",
       "binaries/crash_helper",
+      "binaries/gitmanager.server",
       "binaries/gitmanager.service"
     ]
   }

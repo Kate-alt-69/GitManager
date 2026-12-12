@@ -1,26 +1,19 @@
 #!/usr/bin/env python3
 """
-GitManager Tauri v2 Dependency Checker & Build Script
-Supports Windows 10 & 11, Linux, and macOS. The frontend is compiled with Node.js before Tauri packages the static export.
+GitManager GPUI Dependency Checker & Build Script
+Supports Windows 10 & 11, Linux, and macOS. The desktop application is built as a native GPUI binary; no Tauri/WebView frontend is involved.
 
 Features:
 1. Checks if Rust (`rustc` and `cargo`) is installed across PATH and `~/.cargo/bin`.
-2. Compares the installed Rust version against the workspace baseline (`1.88.0` required by the current filesystem watcher):
+2. Requires Rust 1.100.0 or newer for the GPUI Kit 0.13 dependency graph.
    - If a different version is already installed (whether newer, custom/nightly, or older),
      it automatically adapts and uses the ALREADY INSTALLED Rust toolchain on the machine
      instead of failing or forcing a toolchain re-download.
    - If `rustup` has multiple toolchains installed and the active default is older than
      recommended while another installed toolchain is newer, it can automatically select
      the best already-installed toolchain.
-3. Validates and auto-sanitizes `src-tauri/tauri.conf.json` for Tauri v2 schema compliance
-   (e.g. ensuring `withGlobalTauri` is placed strictly under `app`, never under `build`,
-   and verifying `frontendDist` points to Next.js Engine static output).
-4. Checks for the Rust `tauri-cli` (`cargo tauri`) crate binary:
-   - Uses the already-installed `cargo-tauri` version if present.
-   - If `cargo-tauri` is not installed, offers `--install-tauri-cli` or falls back cleanly
-     to building/running the pure-Rust `src-tauri` crate directly via `cargo build` / `cargo run`.
-5. Verifies OS-specific native libraries (WebView2/MSVC on Windows 10/11, WebKit2GTK on Linux,
-   Xcode Command Line Tools on macOS).
+3. Builds the native GPUI desktop application and its runtime sidecars directly with Cargo.
+4. Verifies OS-specific native libraries required by the selected GPUI target.
 """
 
 import argparse
@@ -56,7 +49,7 @@ try:
 except ModuleNotFoundError:
     from setup_build_environment import setup_build_environment
 
-RECOMMENDED_RUST_VERSION = (1, 88, 0)
+RECOMMENDED_RUST_VERSION = (1, 100, 0)
 RECOMMENDED_TAURI_CRATE_VERSION = (2, 0, 0)
 
 
@@ -888,31 +881,54 @@ def cargo_target_root(project_root: Path) -> Path:
 
 
 @tracked_work("Windows app staging")
-def stage_windows_mpdev_package(project_root: Path, toolchain_arg: str, release: bool = True) -> int:
-    """Stage the raw Windows app and every runtime/sidecar for MPDEV packaging."""
+def stage_windows_mpdev_package(
+    project_root: Path,
+    toolchain_arg: str,
+    release: bool = True,
+    ui_backend: str = "gpui",
+) -> int:
+    """Stage the Windows app, runtime and sidecars for installer/store packaging."""
     if platform.system() != "Windows":
         return 0
 
     target_dir = cargo_target_root(project_root)
     profile_dir = target_profile_dir(project_root, release=release)
-    main_exe = profile_dir / "gitmanager.exe"
-    if not main_exe.is_file():
-        log_err(f"Windows desktop executable is missing: {main_exe}")
-        return 1
-
     try:
         triple = resolve_rust_target_triple(toolchain_arg)
     except RuntimeError as error:
         log_err(str(error))
         return 1
 
-    sidecar_dir = project_root / "src-tauri" / "binaries"
-    sidecars = {
-        "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
-        "gitmanager-setup.exe": sidecar_dir / f"gitmanager-setup-{triple}.exe",
-        "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
-        "gitmanager.service.exe": sidecar_dir / f"gitmanager.service-{triple}.exe",
-    }
+    sidecar_dir = (
+        project_root / "src-tauri" / "binaries"
+        if ui_backend == "tauri"
+        else target_dir / "gitmanager-sidecars" / triple
+    )
+    main_exe = (
+        sidecar_dir / f"gitmanager-{triple}.exe"
+        if ui_backend == "gpui"
+        else profile_dir / "gitmanager.exe"
+    )
+    if not main_exe.is_file():
+        log_err(f"Windows desktop executable is missing: {main_exe}")
+        return 1
+
+    if ui_backend == "gpui":
+        sidecars = {
+            "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
+            "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
+            "gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe",
+        }
+        main_name = "gitmanager.exe"
+    else:
+        sidecars = {
+            "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
+            "gitmanager-setup.exe": sidecar_dir / f"gitmanager-setup-{triple}.exe",
+            "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
+            "gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe",
+            "gitmanager.service.exe": sidecar_dir / f"gitmanager.service-{triple}.exe",
+        }
+        main_name = "gitmanager.exe"
     missing = [name for name, source in sidecars.items() if not source.is_file()]
     if missing:
         log_err("Windows sidecar staging is incomplete; missing: " + ", ".join(missing))
@@ -923,13 +939,14 @@ def stage_windows_mpdev_package(project_root: Path, toolchain_arg: str, release:
         if staging.exists():
             shutil.rmtree(staging)
         staging.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(main_exe, staging / "gitmanager.exe")
+        shutil.copy2(main_exe, staging / main_name)
         resources = staging / "resources"
         resources.mkdir(parents=True, exist_ok=True)
-        # Tauri's shell plugin resolves externalBin sidecars from the app
-        # resource directory. crash_helper also searches this exact location.
+        # GPUI resolves its helpers beside gitmanager.exe. Keep each
+        # executable in one place; the resources directory is for data files.
         for name, source in sidecars.items():
-            shutil.copy2(source, resources / name)
+            destination = staging / name if ui_backend == "gpui" else resources / name
+            shutil.copy2(source, destination)
         (resources / "tools").mkdir(parents=True, exist_ok=True)
         cleaner = project_root / "tools" / "gitmanager_cleaner.py"
         if not cleaner.is_file():
@@ -944,11 +961,16 @@ def stage_windows_mpdev_package(project_root: Path, toolchain_arg: str, release:
             raise FileNotFoundError("Bundled CPython runtime is incomplete: " + ", ".join(missing_python))
         shutil.copytree(python_source, resources / "python", dirs_exist_ok=True)
 
-        # Fail closed before MPDEV if any packaged executable or the private
-        # interpreter is missing or empty. No machine-wide Python is used.
+        # Fail closed before publishing or packaging if any executable or the
+        # private interpreter is missing or empty. No machine-wide Python is used.
+        sidecar_paths = (
+            list(sidecars)
+            if ui_backend == "gpui"
+            else [f"resources/{name}" for name in sidecars]
+        )
         required = [
-            "gitmanager.exe",
-            *(f"resources/{name}" for name in sidecars),
+            main_name,
+            *sidecar_paths,
             "resources/python/python.exe",
             "resources/tools/gitmanager_cleaner.py",
         ]
@@ -959,13 +981,41 @@ def stage_windows_mpdev_package(project_root: Path, toolchain_arg: str, release:
         if empty:
             raise FileNotFoundError("Windows package staging is incomplete: " + ", ".join(empty))
     except OSError as error:
-        log_err(f"Could not stage the Windows application for Master Packager Dev: {error}")
+        log_err(f"Could not stage the Windows application payload: {error}")
         return 1
 
-    log_ok(f"Staged complete Windows app payload for MPDEV: {staging}")
-    log_info("Included gitmanager.exe, crash_helper.exe, background service, gitm, setup helper, cleaner and private CPython.")
+    log_ok(f"Staged complete Windows app payload: {staging}")
+    log_info(
+        f"Included {main_name}, crash_helper.exe, gitmanager.server.exe, gitm.exe, "
+        "cleaner and private CPython."
+        if ui_backend == "gpui"
+        else "Included gitmanager.exe, crash_helper.exe, background service, gitm, setup helper, cleaner and private CPython."
+    )
     return 0
 
+
+
+def resolve_build_sha(project_root: Path) -> str:
+    """Resolve one commit identity shared by the desktop app and every sidecar."""
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(project_root),
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        candidate = completed.stdout.strip().lower()
+        if re.fullmatch(r"[0-9a-f]{40}", candidate):
+            return candidate
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    supplied = os.environ.get("GITMANAGER_BUILD_SHA", "").strip().lower()
+    return supplied if re.fullmatch(r"[0-9a-f]{40}", supplied) else "development"
 
 
 def target_profile_dir(project_root: Path, release: bool = True) -> Path:
@@ -976,7 +1026,7 @@ def target_profile_dir(project_root: Path, release: bool = True) -> Path:
 
 
 def name_windows_setup_installer(project_root: Path, release: bool = True) -> Optional[Path]:
-    """Expose a stable, predictable setup.exe name after Tauri has bundled NSIS."""
+    """Expose a stable, predictable setup.exe name from the Windows NSIS output."""
     if platform.system() != "Windows":
         return None
     output_dir = target_profile_dir(project_root, release) / "bundle" / "nsis"
@@ -1125,8 +1175,8 @@ def setup_windows_packaging_tools() -> int:
 
 
 @tracked_work("Windows package preflight")
-def verify_windows_packaging_inputs(project_root: Path) -> int:
-    """Fail before Tauri bundling if the Python resource or installer hook is misconfigured."""
+def verify_windows_packaging_inputs(project_root: Path, ui_backend: str = "gpui") -> int:
+    """Validate shared Windows resources used by the GPUI app payload."""
     runtime_dir = project_root / "tools" / "runtime" / "python"
     required_runtime = ("python.exe", "python314.zip", "python314._pth")
     missing = [name for name in required_runtime if not (runtime_dir / name).is_file()]
@@ -1141,6 +1191,8 @@ def verify_windows_packaging_inputs(project_root: Path) -> int:
     if not cleaner.is_file():
         log_err(f"GitManager Cleaner source is missing: {cleaner}")
         return 1
+    if ui_backend == "gpui":
+        return 0
 
     try:
         main_config = json.loads(
@@ -1433,8 +1485,8 @@ def run_capture(cmd: List[str], cwd: Optional[Path] = None) -> Tuple[int, str, s
 
 
 @tracked_work("Cargo dependency graph audit")
-def report_dependency_count(project_root: Path, toolchain_arg: str) -> None:
-    """Count the actual build graphs for the app and its packaged sidecars.
+def report_dependency_count(project_root: Path, toolchain_arg: str, ui_backend: str = "gpui") -> None:
+    """Count the actual build graphs for the selected app and packaged sidecars.
 
     Cargo's progress bar reports compilation units (including build scripts and
     proc-macro targets), not unique crates. This report uses package-scoped
@@ -1452,8 +1504,9 @@ def report_dependency_count(project_root: Path, toolchain_arg: str) -> None:
     if toolchain_arg:
         command_prefix.append(toolchain_arg)
 
+    app_package = "gitmanager-ui" if ui_backend == "gpui" else "git-manager"
     package_graphs: Dict[str, set] = {}
-    for package in ("git-manager", "gitm-cli", "gitmanager-setup", "crash-helper", "gitmanager-service"):
+    for package in (app_package, "gitm-cli", "gitmanager-setup", "crash-helper", "gitmanager-server"):
         command = command_prefix + [
             "tree",
             "--package", package,
@@ -1475,13 +1528,13 @@ def report_dependency_count(project_root: Path, toolchain_arg: str) -> None:
         package_graphs[package] = packages
         log_info(f"{package}: {len(packages)} unique normal/build packages for {target_triple}.")
 
-    app_count = len(package_graphs.get("git-manager", set()))
+    app_count = len(package_graphs.get(app_package, set()))
     sidecar_packages = (
         package_graphs.get("gitm-cli", set())
         | package_graphs.get("gitmanager-setup", set())
         | package_graphs.get("crash-helper", set())
-        | package_graphs.get("gitmanager-service", set())
-    ) - package_graphs.get("git-manager", set())
+        | package_graphs.get("gitmanager-server", set())
+    ) - package_graphs.get(app_package, set())
     complete_build_packages = set().union(*package_graphs.values()) if package_graphs else set()
 
     if app_count:
@@ -1998,24 +2051,13 @@ def detect_installed_toolchains_sorted() -> List[Tuple[str, Tuple[int, int, int]
     return items
 
 
-def relax_cargo_toml_rust_version(cargo_toml: Path) -> None:
-    """Ensures `rust-version` in Cargo.toml never blocks an already-installed older Rust compiler."""
-    if not cargo_toml.is_file():
-        return
-    content = cargo_toml.read_text(encoding="utf-8")
-    updated = re.sub(r'(?m)^rust-version\s*=\s*"[^"]+"\s*\n?', "", content)
-    if updated != content:
-        cargo_toml.write_text(updated, encoding="utf-8")
-        log_info(f"Adapted {cargo_toml.name} to allow building with your installed Rust compiler.")
-
-
 def check_and_resolve_rust(project_root: Path) -> Optional[str]:
     """
-    Checks if `rustc` and `cargo` are installed.
-    - If a different version than RECOMMENDED_RUST_VERSION is installed, logs the difference
-      and uses the version that is ALREADY installed on the system.
-    - Returns an optional `+toolchain` arg if switching to another already-installed rustup
-      toolchain is needed, or "" to use the default installed `cargo`/`rustc`.
+    Requires Rust 1.100.0 or newer.
+    - Reuses the active compiler when it meets the minimum.
+    - Selects another already-installed rustup toolchain when the active one is too old.
+    - Fails with an install command rather than trying an incompatible compiler.
+    - Returns an optional `+toolchain` argument when switching to an installed toolchain.
     """
     log_work("Rust toolchain", "1/3", "WORKING", "Locating rustc, cargo and installed rustup toolchains...")
     ensure_cargo_in_path()
@@ -2038,9 +2080,9 @@ def check_and_resolve_rust(project_root: Path) -> Optional[str]:
     installed_ver = parse_semver(rustc_out)
 
     if not installed_ver:
-        log_warn(f"Could not parse exact semver from `{rustc_out}`, proceeding with installed compiler.")
-        log_work("Rust toolchain", "3/3", "DONE", "Proceeding with the installed compiler.")
-        return ""
+        log_err(f"Could not verify the installed Rust version from `{rustc_out}`.")
+        log_work("Rust toolchain", "3/3", "FAILED", "Could not verify the Rust compiler version.")
+        return None
 
     rec_str = format_semver(RECOMMENDED_RUST_VERSION)
     inst_str = format_semver(installed_ver)
@@ -2072,12 +2114,16 @@ def check_and_resolve_rust(project_root: Path) -> Optional[str]:
             )
             return f"+{tc_name}"
 
-    log_warn(
-        f"No newer toolchain installed locally; adapting build to use your already-installed Rust {inst_str}."
+    log_err(
+        f"Rust {inst_str} is too old for GPUI Kit 0.13. GitManager requires Rust {rec_str} or newer."
     )
-    relax_cargo_toml_rust_version(project_root / "src-tauri" / "Cargo.toml")
-    log_work("Rust toolchain", "3/3", "DONE", f"Proceeding with installed Rust {inst_str}.")
-    return ""
+    if shutil.which("rustup"):
+        log_info(f"Install the required toolchain with: rustup toolchain install {rec_str}")
+        log_info(f"Then retry with: cargo +{rec_str} --version (or set it as your rustup default).")
+    else:
+        log_info(f"Install Rust {rec_str} or newer from https://rustup.rs, then reopen this terminal.")
+    log_work("Rust toolchain", "3/3", "FAILED", "Installed Rust is below the required minimum.")
+    return None
 
 
 @tracked_work("Tauri CLI setup")
@@ -2135,12 +2181,15 @@ def check_tauri_rust_cli(toolchain_arg: str, auto_install: bool = False) -> bool
 
 
 @tracked_work("Platform dependency check")
-def check_os_system_dependencies() -> None:
+def check_os_system_dependencies(ui_backend: str = "gpui") -> None:
     sys_name = platform.system()
-    log_info(f"Checking native platform dependencies for {sys_name} ({platform.release()})...")
+    log_info(f"Checking native {ui_backend.upper()} platform dependencies for {sys_name} ({platform.release()})...")
 
     if sys_name == "Windows":
-        log_ok("Windows 10/11 target detected (uses native Win32/WebView2 via Pure-Rust Tauri crate).")
+        if ui_backend == "gpui":
+            log_ok("Windows 10/11 target detected for the native GPUI application.")
+        else:
+            log_ok("Windows 10/11 target detected (uses native Win32/WebView2 via Tauri).")
     elif sys_name == "Darwin":
         code, out, _ = run_capture(["xcode-select", "-p"])
         if code == 0:
@@ -2148,6 +2197,9 @@ def check_os_system_dependencies() -> None:
         else:
             log_warn("Xcode Command Line Tools not detected. Run: `xcode-select --install`")
     elif sys_name == "Linux":
+        if ui_backend == "gpui":
+            log_info("Skipping Tauri WebKitGTK probes for the native GPUI build.")
+            return
         pkg_cfg = shutil.which("pkg-config")
         if pkg_cfg:
             for lib in ["webkit2gtk-4.1", "glib-2.0", "gtk+-3.0", "openssl"]:
@@ -2191,235 +2243,14 @@ def resolve_rust_target_triple(toolchain_arg: str) -> str:
 
 
 
-WORKSPACE_BUILD_CACHE_SCHEMA = 1
-
-
-def workspace_build_input_files(project_root: Path) -> List[Path]:
-    """Return every repository-local input that can affect workspace Rust outputs."""
-    files = set()
-    for relative in ("Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml"):
-        path = project_root / relative
-        if path.is_file():
-            files.add(path)
-
-    excluded_directories = {".git", ".cache", "__pycache__", "node_modules", "target"}
-    for source_root_name in ("src-tauri", "crates"):
-        source_root = project_root / source_root_name
-        if not source_root.is_dir():
-            continue
-        for path in source_root.rglob("*"):
-            relative = path.relative_to(source_root)
-            if any(part in excluded_directories for part in relative.parts):
-                continue
-            # Sidecars are generated build outputs, not Rust source inputs.
-            if source_root_name == "src-tauri" and relative.parts and relative.parts[0] == "binaries":
-                continue
-            if path.is_file():
-                files.add(path)
-
-    project_cargo_config = project_root / ".cargo"
-    if project_cargo_config.is_dir():
-        for path in project_cargo_config.rglob("*"):
-            if path.is_file() and path.name in {"config", "config.toml"}:
-                files.add(path)
-
-    cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
-    for config_name in ("config", "config.toml"):
-        path = cargo_home / config_name
-        if path.is_file():
-            files.add(path)
-
-    return sorted(files, key=lambda path: str(path.resolve()).replace("\\", "/"))
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def workspace_build_fingerprint(
-    project_root: Path,
-    target_triple: str,
-    profile: str,
-    toolchain_arg: str,
-) -> Tuple[str, List[Path]]:
-    """Fingerprint Rust sources, manifests, compiler, target, profile and build flags."""
-    inputs = workspace_build_input_files(project_root)
-    digest = hashlib.sha256()
-    digest.update(f"gitmanager-workspace-build-cache:{WORKSPACE_BUILD_CACHE_SCHEMA}\n".encode("utf-8"))
-    build_identity = {
-        "target": target_triple,
-        "profile": profile,
-        "toolchain_arg": toolchain_arg,
-        "cargo_target_dir": str(cargo_target_root(project_root).resolve()),
-        "environment": {
-            key: value
-            for key, value in sorted(os.environ.items())
-            if key.startswith(("CARGO_", "RUST"))
-            or key in {
-                "CC", "CXX", "AR", "LINKER", "PATH", "LIB", "INCLUDE",
-                "VCToolsInstallDir", "WindowsSdkDir", "SDKROOT",
-                "MACOSX_DEPLOYMENT_TARGET", "CFLAGS", "CXXFLAGS", "LDFLAGS",
-                "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR",
-            }
-        },
-    }
-
-    cargo_command = ["cargo"]
-    if toolchain_arg:
-        cargo_command.append(toolchain_arg)
-    cargo_command.append("--version")
-    cargo_code, cargo_version, cargo_error = run_capture(cargo_command)
-    if cargo_code != 0 or not cargo_version.strip():
-        raise RuntimeError(f"Could not identify the selected Cargo toolchain: {cargo_error.strip()}")
-
-    if toolchain_arg.startswith("+") and shutil.which("rustup"):
-        rustc_command = ["rustup", "run", toolchain_arg[1:], "rustc", "--version", "--verbose"]
-    else:
-        rustc_command = ["rustc", "--version", "--verbose"]
-    rustc_code, rustc_version, rustc_error = run_capture(rustc_command)
-    if rustc_code != 0 or not rustc_version.strip():
-        raise RuntimeError(f"Could not identify the selected Rust compiler: {rustc_error.strip()}")
-
-    digest.update(json.dumps(build_identity, sort_keys=True, separators=(",", ":")).encode("utf-8"))
-    digest.update(b"\0cargo\0")
-    digest.update(cargo_version.strip().encode("utf-8"))
-    digest.update(b"\0rustc\0")
-    digest.update(rustc_version.strip().encode("utf-8"))
-
-    for path in inputs:
-        try:
-            relative = path.relative_to(project_root).as_posix()
-        except ValueError:
-            relative = "@external/" + path.resolve().as_posix()
-        digest.update(b"\0file\0")
-        digest.update(relative.encode("utf-8", errors="surrogateescape"))
-        digest.update(b"\0")
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-
-    return digest.hexdigest(), inputs
-
-
-def workspace_build_cache_path(
-    project_root: Path,
-    target_triple: str,
-    profile: str,
-) -> Path:
-    target_dir = cargo_target_root(project_root)
-    safe_target = re.sub(r"[^A-Za-z0-9_.-]+", "_", target_triple)
-    return target_dir / ".gitmanager-build-cache" / f"workspace-{safe_target}-{profile}.json"
-
-
-def workspace_build_cache_matches(
-    cache_path: Path,
-    fingerprint: str,
-    artifacts: List[Tuple[Path, str]],
-) -> bool:
-    """Accept a cache hit only when every expected output still matches its recorded digest."""
-    try:
-        cache = json.loads(cache_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return False
-    if (
-        not isinstance(cache, dict)
-        or cache.get("schema") != WORKSPACE_BUILD_CACHE_SCHEMA
-        or cache.get("fingerprint") != fingerprint
-        or not isinstance(cache.get("artifacts"), dict)
-    ):
-        return False
-
-    recorded = cache["artifacts"]
-    for artifact_path, artifact_name in artifacts:
-        entry = recorded.get(artifact_name)
-        if not isinstance(entry, dict) or not artifact_path.is_file():
-            return False
-        try:
-            if artifact_path.stat().st_size <= 0:
-                return False
-            if entry.get("size") != artifact_path.stat().st_size:
-                return False
-            if entry.get("sha256") != file_sha256(artifact_path):
-                return False
-        except OSError:
-            return False
-    return True
-
-
-def write_workspace_build_cache(
-    cache_path: Path,
-    fingerprint: str,
-    artifacts: List[Tuple[Path, str]],
-    target_triple: str,
-    profile: str,
-) -> None:
-    """Atomically persist the inputs and output digests after a successful Cargo build."""
-    recorded = {}
-    for artifact_path, artifact_name in artifacts:
-        recorded[artifact_name] = {
-            "size": artifact_path.stat().st_size,
-            "sha256": file_sha256(artifact_path),
-        }
-    cache = {
-        "schema": WORKSPACE_BUILD_CACHE_SCHEMA,
-        "target": target_triple,
-        "profile": profile,
-        "fingerprint": fingerprint,
-        "artifacts": recorded,
-    }
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = cache_path.with_name(
-        f"{cache_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    )
-    try:
-        temporary.write_text(json.dumps(cache, indent=2) + "\n", encoding="utf-8")
-        os.replace(temporary, cache_path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def adopt_existing_workspace_build(
-    project_root: Path,
-    fingerprint: str,
-    inputs: List[Path],
-    artifacts: List[Tuple[Path, str]],
-    target_triple: str,
-    profile: str,
-    cache_path: Path,
-) -> bool:
-    """Adopt prior Cargo outputs only when Cargo fingerprints exist and outputs post-date inputs."""
-    profile_dir = target_profile_dir(project_root, release=(profile == "release"))
-    fingerprint_dir = profile_dir / ".fingerprint"
-    if not fingerprint_dir.is_dir() or not any(fingerprint_dir.iterdir()):
-        return False
-    if not inputs or any(not path.is_file() for path in inputs):
-        return False
-    try:
-        newest_input_ns = max(path.stat().st_mtime_ns for path in inputs)
-        for artifact_path, _ in artifacts:
-            if not artifact_path.is_file() or artifact_path.stat().st_size <= 0:
-                return False
-            if artifact_path.stat().st_mtime_ns < newest_input_ns:
-                return False
-        write_workspace_build_cache(
-            cache_path, fingerprint, artifacts, target_triple, profile
-        )
-        return True
-    except OSError:
-        return False
-
-
 @tracked_work("Sidecar build and staging")
 def build_gitm_sidecar(
     project_root: Path,
     toolchain_arg: str,
     release: bool,
+    ui_backend: str = "gpui",
 ) -> int:
-    """Compile every workspace library/binary once, then stage Tauri's target sidecars."""
+    """Build the selected desktop binary and its required sidecars once."""
     profile = "release" if release else "debug"
     target_triple = os.environ.get("CARGO_BUILD_TARGET", "").strip()
     try:
@@ -2433,132 +2264,150 @@ def build_gitm_sidecar(
         target_dir = project_root / target_dir
     binary_dir = target_dir / binary_triple / profile if target_triple else target_dir / profile
     executable_suffix = ".exe" if "windows" in binary_triple else ""
-    sidecar_dir = project_root / "src-tauri" / "binaries"
+    sidecar_dir = (
+        project_root / "src-tauri" / "binaries"
+        if ui_backend == "tauri"
+        else target_dir / "gitmanager-sidecars" / binary_triple
+    )
     sidecar_dir.mkdir(parents=True, exist_ok=True)
+    if ui_backend == "gpui":
+        # Remove outputs from the retired GPUI binary/launcher layout so a
+        # backend switch or incremental build cannot leave stale executables.
+        stale_names = [
+            f"gitmanager-ui{executable_suffix}",
+            f"gitmanager-ui-{binary_triple}{executable_suffix}",
+            f"gitmanager-setup{executable_suffix}",
+            f"gitmanager-setup-{binary_triple}{executable_suffix}",
+            f"GitManager-Setup{executable_suffix}",
+        ]
+        if "windows" in binary_triple:
+            stale_names.append(f"gitmanager.service{executable_suffix}")
+        for stale_name in stale_names:
+            for stale_path in (binary_dir / stale_name, sidecar_dir / stale_name):
+                stale_path.unlink(missing_ok=True)
 
     artifacts = [
         (binary_dir / f"gitm{executable_suffix}", f"gitm-{binary_triple}{executable_suffix}"),
-        (
-            binary_dir / f"gitmanager-setup{executable_suffix}",
-            f"gitmanager-setup-{binary_triple}{executable_suffix}",
-        ),
         (
             binary_dir / f"crash_helper{executable_suffix}",
             f"crash_helper-{binary_triple}{executable_suffix}",
         ),
         (
-            binary_dir / f"gitmanager-service{executable_suffix}",
-            f"gitmanager.service-{binary_triple}{executable_suffix}",
+            binary_dir / f"gitmanager-server{executable_suffix}",
+            f"gitmanager.server-{binary_triple}{executable_suffix}",
         ),
     ]
+    if ui_backend == "tauri":
+        artifacts.extend([
+            (
+                binary_dir / f"gitmanager-setup{executable_suffix}",
+                f"gitmanager-setup-{binary_triple}{executable_suffix}",
+            ),
+            (
+                binary_dir / f"gitmanager-server{executable_suffix}",
+                f"gitmanager.service-{binary_triple}{executable_suffix}",
+            ),
+        ])
+    elif "windows" not in binary_triple:
+        # Preserve the Unix service-name alias for existing user-level units.
+        artifacts.append((
+            binary_dir / f"gitmanager-server{executable_suffix}",
+            f"gitmanager.service-{binary_triple}{executable_suffix}",
+        ))
+    if ui_backend == "gpui":
+        artifacts.append((
+            binary_dir / f"gitmanager{executable_suffix}",
+            f"gitmanager-{binary_triple}{executable_suffix}",
+        ))
 
-    # tauri-build validates every externalBin path while compiling the desktop
-    # crate. Keep existing sidecars intact and create only missing placeholders;
-    # real Cargo outputs replace these as soon as the workspace build succeeds.
+    # Only Tauri's externalBin build requires placeholder files.
     placeholders: List[Path] = []
-    try:
-        for _, filename in artifacts:
-            destination = sidecar_dir / filename
-            if not destination.exists():
-                destination.write_bytes(b"")
-                placeholders.append(destination)
-    except OSError as error:
-        for placeholder in placeholders:
-            try:
-                placeholder.unlink(missing_ok=True)
-            except OSError:
-                pass
-        log_err(f"Could not prepare Tauri sidecar placeholders: {error}")
-        return 1
-
-    try:
-        fingerprint, build_inputs = workspace_build_fingerprint(
-            project_root, binary_triple, profile, toolchain_arg
-        )
-    except (OSError, RuntimeError) as error:
-        fingerprint = None
-        build_inputs = []
-        log_warn(f"Rust build cache could not be validated; compiling normally: {error}")
-
-    cache_path = workspace_build_cache_path(project_root, binary_triple, profile)
-    force_rebuild = os.environ.get("GITMANAGER_FORCE_RUST_BUILD", "").strip().lower() in {
-        "1", "true", "yes", "on"
-    }
-    cache_hit = False
-    if fingerprint and not force_rebuild:
-        cache_hit = workspace_build_cache_matches(cache_path, fingerprint, artifacts)
-        if not cache_hit:
-            # On the first run with this feature, reuse the current outputs from
-            # a recent successful Cargo build instead of forcing one more compile.
-            cache_hit = adopt_existing_workspace_build(
-                project_root,
-                fingerprint,
-                build_inputs,
-                artifacts,
-                binary_triple,
-                profile,
-                cache_path,
-            )
-            if cache_hit:
-                log_ok("Adopted the existing Cargo outputs into the verified build cache.")
-
-    if force_rebuild:
-        log_info("Forced Rust rebuild requested; ignoring the workspace build cache.")
-    elif cache_hit:
-        log_ok(
-            f"Verified Rust workspace cache hit for {binary_triple} ({profile}); "
-            "skipping Cargo compilation."
-        )
-    else:
-        command = ["cargo"]
-        if toolchain_arg:
-            command.append(toolchain_arg)
-        command.extend(["build", "--workspace", "--lib", "--bins"])
-        if target_triple:
-            command.extend(["--target", target_triple])
-        if release:
-            command.append("--release")
-
-        log_info(
-            "Compiling every workspace crate library and binary before any installer is created."
-        )
-        result = run_command(
-            command,
-            cwd=project_root,
-            work=f"Build workspace ({binary_triple})",
-            progress="1/1",
-        )
-        if result != 0:
+    if ui_backend == "tauri":
+        try:
+            for _, filename in artifacts:
+                destination = sidecar_dir / filename
+                if not destination.exists():
+                    destination.write_bytes(b"")
+                    placeholders.append(destination)
+        except OSError as error:
             for placeholder in placeholders:
                 try:
                     placeholder.unlink(missing_ok=True)
-                except OSError as error:
-                    log_warn(f"Could not remove temporary sidecar placeholder {placeholder}: {error}")
-            return result
-
-        missing = [
-            str(source)
-            for source, _ in artifacts
-            if not source.is_file() or source.stat().st_size == 0
-        ]
-        if missing:
-            log_err("Cargo completed but workspace binaries are missing or empty: " + ", ".join(missing))
+                except OSError:
+                    pass
+            log_err(f"Could not prepare Tauri sidecar placeholders: {error}")
             return 1
 
-        if fingerprint:
+    force_rebuild = os.environ.get("GITMANAGER_FORCE_RUST_BUILD", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+    command = ["cargo"]
+    if toolchain_arg:
+        command.append(toolchain_arg)
+
+    if force_rebuild:
+        clean_command = list(command)
+        clean_command.extend(["clean"])
+        if target_triple:
+            clean_command.extend(["--target", target_triple])
+        if ui_backend == "gpui":
+            for package in (
+                "gitmanager-ui",
+                "gitm-cli",
+                "crash-helper",
+                "gitmanager-server",
+            ):
+                clean_command.extend(["-p", package])
+        else:
+            clean_command.extend(["--workspace"])
+        log_info("Forced Rust rebuild requested; cleaning selected Cargo package outputs first.")
+        clean_result = run_command(
+            clean_command,
+            cwd=project_root,
+            work=f"Clean workspace ({binary_triple})",
+            progress="1/1",
+        )
+        if clean_result != 0:
+            log_err("Could not clean Cargo outputs before the forced rebuild.")
+            return clean_result
+
+    command.append("build")
+    if ui_backend == "gpui":
+        command.extend([
+            "-p", "gitmanager-ui",
+            "-p", "gitm-cli",
+            "-p", "crash-helper",
+            "-p", "gitmanager-server",
+            "--bins",
+        ])
+    else:
+        command.extend(["--workspace", "--lib", "--bins"])
+    if target_triple:
+        command.extend(["--target", target_triple])
+    if release:
+        command.append("--release")
+
+    log_info(
+        "Running Cargo for the GPUI application and its runtime sidecars; "
+        "Cargo's own incremental build cache is used."
+        if ui_backend == "gpui"
+        else "Running Cargo for the Tauri application workspace and its runtime sidecars; "
+        "Cargo's own incremental build cache is used."
+    )
+    result = run_command(
+        command,
+        cwd=project_root,
+        work=f"Build workspace ({binary_triple})",
+        progress="1/1",
+    )
+    if result != 0:
+        for placeholder in placeholders:
             try:
-                completed_fingerprint, _ = workspace_build_fingerprint(
-                    project_root, binary_triple, profile, toolchain_arg
-                )
-                if completed_fingerprint == fingerprint:
-                    write_workspace_build_cache(
-                        cache_path, completed_fingerprint, artifacts, binary_triple, profile
-                    )
-                    log_ok(f"Saved verified Rust workspace outputs to {cache_path}.")
-                else:
-                    log_warn("Rust inputs changed during compilation; skipping cache creation for this build.")
-            except (OSError, RuntimeError) as error:
-                log_warn(f"Rust build succeeded, but its cache manifest could not be verified: {error}")
+                placeholder.unlink(missing_ok=True)
+            except OSError as error:
+                log_warn(f"Could not remove temporary sidecar placeholder {placeholder}: {error}")
+        return result
 
     missing = [
         str(source)
@@ -2566,7 +2415,7 @@ def build_gitm_sidecar(
         if not source.is_file() or source.stat().st_size == 0
     ]
     if missing:
-        log_err("Cached Cargo outputs are missing or empty: " + ", ".join(missing))
+        log_err("Cargo completed but workspace binaries are missing or empty: " + ", ".join(missing))
         return 1
 
     staged: List[Path] = []
@@ -2577,23 +2426,35 @@ def build_gitm_sidecar(
             shutil.copy2(source_path, temporary)
             os.replace(temporary, destination)
             staged.append(destination)
-            log_ok(f"Prepared Tauri sidecar: {destination} ({destination.stat().st_size:,} bytes)")
+            label = "GPUI runtime artifact" if ui_backend == "gpui" else "Tauri sidecar"
+            log_ok(f"Prepared {label}: {destination} ({destination.stat().st_size:,} bytes)")
     except OSError as error:
-        log_err(f"Could not stage a workspace binary for Tauri: {error}")
+        log_err(f"Could not stage a GitManager runtime binary: {error}")
         return 1
 
-    setup_artifact_name = "GitManager-Setup.exe" if executable_suffix else "GitManager-Setup"
-    setup_artifact = binary_dir / setup_artifact_name
-    try:
-        shutil.copy2(staged[1], setup_artifact)
-    except OSError as error:
-        log_err(f"Could not stage the standalone setup helper at {setup_artifact}: {error}")
-        return 1
+    setup_artifact: Optional[Path] = None
+    if ui_backend == "tauri":
+        setup_artifact_name = "GitManager-Setup.exe" if executable_suffix else "GitManager-Setup"
+        setup_artifact = binary_dir / setup_artifact_name
+        setup_source = next(
+            (sidecar_dir / filename for _, filename in artifacts if filename.startswith("gitmanager-setup-")),
+            None,
+        )
+        if setup_source is None or not setup_source.is_file():
+            log_err("The Tauri setup-helper artifact is missing from the sidecar build.")
+            return 1
+        try:
+            shutil.copy2(setup_source, setup_artifact)
+        except OSError as error:
+            log_err(f"Could not stage the standalone setup helper at {setup_artifact}: {error}")
+            return 1
 
     if platform.system() == "Windows" and os.environ.get("WINDOWS_SIGNING_THUMBPRINT", "").strip():
         sign_script = project_root / "tools" / "sign_windows_file.ps1"
         if sign_script.is_file():
-            sign_targets = [*staged, setup_artifact]
+            sign_targets = list(staged)
+            if setup_artifact is not None:
+                sign_targets.append(setup_artifact)
             for sign_index, target in enumerate(sign_targets, start=1):
                 sign_cmd = [
                     "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
@@ -2610,8 +2471,36 @@ def build_gitm_sidecar(
                     log_err(f"Could not sign GitManager build output: {target}")
                     return sign_rc
 
-    log_ok(f"Created standalone setup helper: {setup_artifact} ({setup_artifact.stat().st_size:,} bytes)")
+    if ui_backend == "gpui":
+        # Development launches resolve each helper beside gitmanager.exe.
+        # The published app uses the same single-copy layout at app root.
+        mappings = [
+            ("gitm", "gitm-"),
+            ("crash_helper", "crash_helper-"),
+            ("gitmanager.server", "gitmanager.server-"),
+        ]
+        if "windows" not in binary_triple:
+            mappings.append(("gitmanager.service", "gitmanager.service-"))
+        try:
+            for canonical_name, artifact_prefix in mappings:
+                artifact = next(
+                    (filename for _, filename in artifacts if filename.startswith(artifact_prefix)),
+                    None,
+                )
+                if artifact is None:
+                    raise FileNotFoundError(f"Missing GPUI sidecar artifact for {canonical_name}")
+                shutil.copy2(
+                    sidecar_dir / artifact,
+                    binary_dir / f"{canonical_name}{executable_suffix}",
+                )
+        except OSError as error:
+            log_err(f"Could not stage GPUI development sidecars beside gitmanager.exe: {error}")
+            return 1
+
+    if setup_artifact is not None:
+        log_ok(f"Created standalone setup helper: {setup_artifact} ({setup_artifact.stat().st_size:,} bytes)")
     return 0
+
 
 
 @tracked_work("Rust target components")
@@ -2759,6 +2648,29 @@ def resolve_local_build_targets(selection: str) -> List[BuildTarget]:
     return local_targets
 
 
+def read_gitmanager_version(project_root: Path) -> str:
+    """Resolve the current GitManager version string from Cargo.toml or tauri.conf.json."""
+    for candidate in (
+        project_root / "crates" / "gitmanager-ui" / "Cargo.toml",
+        project_root / "src-tauri" / "Cargo.toml",
+    ):
+        if candidate.is_file():
+            content = candidate.read_text(encoding="utf-8", errors="ignore")
+            match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', content)
+            if match:
+                return match.group(1).strip()
+    tauri_conf = project_root / "src-tauri" / "tauri.conf.json"
+    if tauri_conf.is_file():
+        try:
+            data = json.loads(tauri_conf.read_text(encoding="utf-8"))
+            version = str(data.get("version", "")).strip()
+            if version:
+                return version
+        except (OSError, ValueError):
+            pass
+    return "0.1.0"
+
+
 def configure_local_target(project_root: Path, target: BuildTarget) -> None:
     log_work("Configure build target", "1/1", "WORKING", f"Setting Cargo target to {target.triple}...")
     os.environ["CARGO_BUILD_TARGET"] = target.triple
@@ -2766,7 +2678,8 @@ def configure_local_target(project_root: Path, target: BuildTarget) -> None:
     os.environ["GITMANAGER_BUILD_SELECTOR"] = target.selector
     log_info(f"Selected local target: {target.selector} ({target.triple})")
     log_info(f"Rust build cache: {os.environ['CARGO_TARGET_DIR']}")
-    log_info(f"Artifacts: {project_root / 'build' / 'dist' / target.output_name}")
+    app_version = read_gitmanager_version(project_root)
+    log_info(f"Artifacts: {project_root / 'build' / 'dist' / app_version / 'app'} (target mirror: {project_root / 'build' / 'dist' / target.output_name / 'app'})")
     log_work("Configure build target", "1/1", "DONE", f"{target.selector} is configured.")
 
 
@@ -2811,11 +2724,10 @@ def build_local_store_package(
     store: str,
     target: BuildTarget,
     toolchain_arg: str,
-    has_cargo_tauri: bool,
     release: bool,
     already_compiled: bool = False,
 ) -> int:
-    """Package Flatpak or Store MSIX from a completed app compile pass when requested."""
+    """Legacy package helper; GPUI store packaging is not enabled by the build command."""
     if store == "flatpak":
         if target.platform != "linux":
             log_err("Flatpak packaging is supported only from a native Linux build host.")
@@ -2840,7 +2752,6 @@ def build_local_store_package(
                 project_root=project_root,
                 mode="build",
                 toolchain_arg=toolchain_arg,
-                has_cargo_tauri=has_cargo_tauri,
                 release=release,
                 bundle=True,
                 bundle_formats="deb",
@@ -2877,9 +2788,9 @@ def build_local_store_package(
                 project_root=project_root,
                 mode="build",
                 toolchain_arg=toolchain_arg,
-                has_cargo_tauri=has_cargo_tauri,
                 release=release,
                 bundle=False,
+                ui_backend="tauri",
             )
             if result != 0:
                 return result
@@ -2945,8 +2856,9 @@ def publish_build_outputs(
     bundle: bool,
     include_mpdev: bool = False,
     bundle_formats: Optional[str] = None,
+    ui_backend: str = "gpui",
 ) -> int:
-    """Copy target outputs out of Cargo's cache into a stable build/dist layout."""
+    """Copy the selected GPUI desktop app and runtime sidecars into build/dist."""
     selector = os.environ.get("GITMANAGER_BUILD_SELECTOR", "").strip()
     try:
         _, targets = parse_build_selection(selector)
@@ -2959,8 +2871,8 @@ def publish_build_outputs(
     output_root = project_root / "build" / "dist" / target.output_name
     marker = output_root / ".gitmanager-generated"
     if output_root.exists():
-        if not marker.is_file():
-            log_err(f"Refusing to replace an output directory without GitManager's marker: {output_root}")
+        if not marker.is_file() and any(output_root.iterdir()):
+            log_err(f"Refusing to replace a non-empty output directory without GitManager's marker: {output_root}")
             return 1
         try:
             shutil.rmtree(output_root)
@@ -3014,33 +2926,83 @@ def publish_build_outputs(
             log_ok(f"Published installer bundles: {installer_dir}")
 
         suffix = ".exe" if target.platform == "windows" else ""
-        setup_alias = "GitManager-Setup" + suffix
-        sidecar_dir = project_root / "src-tauri" / "binaries"
-        sidecar_sources = {
-            f"gitm{suffix}": sidecar_dir / f"gitm-{target.triple}{suffix}",
-            f"gitmanager-setup{suffix}": sidecar_dir / f"gitmanager-setup-{target.triple}{suffix}",
-            f"crash_helper{suffix}": sidecar_dir / f"crash_helper-{target.triple}{suffix}",
-            f"gitmanager.service{suffix}": sidecar_dir / f"gitmanager.service-{target.triple}{suffix}",
-        }
-        names = (
-            f"gitmanager{suffix}",
-            f"gitm{suffix}",
-            f"gitmanager-setup{suffix}",
-            f"crash_helper{suffix}",
-            f"gitmanager.service{suffix}",
-            setup_alias,
+        sidecar_dir = (
+            project_root / "src-tauri" / "binaries"
+            if ui_backend == "tauri"
+            else cargo_target_root(project_root) / "gitmanager-sidecars" / target.triple
         )
+        if ui_backend == "gpui":
+            main_name = f"gitmanager{suffix}"
+            sidecar_names = [
+                f"gitm{suffix}",
+                f"crash_helper{suffix}",
+                f"gitmanager.server{suffix}",
+            ]
+            if target.platform != "windows":
+                sidecar_names.append(f"gitmanager.service{suffix}")
+            sidecar_sources = {
+                f"gitm{suffix}": sidecar_dir / f"gitm-{target.triple}{suffix}",
+                f"crash_helper{suffix}": sidecar_dir / f"crash_helper-{target.triple}{suffix}",
+                f"gitmanager.server{suffix}": sidecar_dir / f"gitmanager.server-{target.triple}{suffix}",
+            }
+            if target.platform != "windows":
+                sidecar_sources[f"gitmanager.service{suffix}"] = (
+                    sidecar_dir / f"gitmanager.service-{target.triple}{suffix}"
+                )
+            names = [main_name, *sidecar_names]
+        else:
+            main_name = f"gitmanager{suffix}"
+            sidecar_names = [
+                f"gitm{suffix}",
+                f"gitmanager-setup{suffix}",
+                f"crash_helper{suffix}",
+                f"gitmanager.server{suffix}",
+                f"gitmanager.service{suffix}",
+            ]
+            sidecar_sources = {
+                f"gitm{suffix}": sidecar_dir / f"gitm-{target.triple}{suffix}",
+                f"gitmanager-setup{suffix}": sidecar_dir / f"gitmanager-setup-{target.triple}{suffix}",
+                f"crash_helper{suffix}": sidecar_dir / f"crash_helper-{target.triple}{suffix}",
+                f"gitmanager.server{suffix}": sidecar_dir / f"gitmanager.server-{target.triple}{suffix}",
+                f"gitmanager.service{suffix}": sidecar_dir / f"gitmanager.service-{target.triple}{suffix}",
+            }
+            names = [main_name, *sidecar_names, f"GitManager-Setup{suffix}"]
+        app_version = read_gitmanager_version(project_root)
+        version_root = project_root / "build" / "dist" / app_version
+        version_app_dir = version_root / "app"
+        version_marker = version_root / ".gitmanager-generated"
+        if version_app_dir.exists() and (version_marker.is_file() or not any(version_app_dir.iterdir())):
+            shutil.rmtree(version_app_dir)
+        version_app_dir.mkdir(parents=True, exist_ok=True)
+        version_marker.write_text(
+            "Generated by GitManager build.py. Safe to recreate through the build script.\n",
+            encoding="utf-8",
+        )
+
         app_dir = output_root / "app"
         app_dir.mkdir(parents=True, exist_ok=True)
         missing = []
+        copied_names = []
         for name in names:
-            source = profile_dir / name
-            if not source.is_file() and name in sidecar_sources:
-                source = sidecar_sources[name]
-            if not source.is_file() or source.stat().st_size == 0:
+            candidates = []
+            if name == main_name and ui_backend == "gpui":
+                candidates.append(sidecar_dir / f"gitmanager-{target.triple}{suffix}")
+                candidates.append(profile_dir / main_name)
+                candidates.append(cargo_target_root(project_root) / ("release" if release else "debug") / main_name)
+            else:
+                if name in sidecar_sources:
+                    candidates.append(sidecar_sources[name])
+                candidates.append(profile_dir / name)
+                candidates.append(cargo_target_root(project_root) / ("release" if release else "debug") / name)
+            source = next((c for c in candidates if c.is_file() and c.stat().st_size > 0), None)
+            if source is None:
                 missing.append(name)
                 continue
+            shutil.copy2(source, version_app_dir / name)
             shutil.copy2(source, app_dir / name)
+            copied_names.append(name)
+        if copied_names:
+            log_ok(f"Published full application ({len(copied_names)} binaries) to: {version_app_dir}")
         if missing:
             log_err("Build output is missing required app executables: " + ", ".join(missing))
             return 1
@@ -3052,9 +3014,13 @@ def publish_build_outputs(
                 log_err(f"Windows app resources were not staged: {staged_resources}")
                 return 1
             shutil.copytree(staged_resources, resources_dir)
+            version_resources_dir = version_app_dir / "resources"
+            if version_resources_dir.exists():
+                shutil.rmtree(version_resources_dir)
+            shutil.copytree(staged_resources, version_resources_dir)
         else:
             resources_dir.mkdir(parents=True, exist_ok=True)
-            for name in names[1:5]:
+            for name in sidecar_names:
                 shutil.copy2(app_dir / name, resources_dir / name)
             cleaner = project_root / "tools" / "gitmanager_cleaner.py"
             if not cleaner.is_file():
@@ -3069,6 +3035,7 @@ def publish_build_outputs(
             "product": "GitManager",
             "target": target.triple,
             "selector": target.selector,
+            "ui": ui_backend,
             "type": "installer" if bundle else "app",
             "profile": "release" if release else "debug",
         }
@@ -3088,7 +3055,7 @@ def package_local_target(
     toolchain_arg: str,
     release: bool,
 ) -> int:
-    """Create installers for one already-compiled target; never compile its app again."""
+    """Legacy packaging helper; the public build command currently emits GPUI app payloads only."""
     if target.platform == "windows":
         # CPython is staged in a shared source directory. Restore the selected
         # target's runtime after the whole compile matrix, before Tauri bundles
@@ -3180,133 +3147,70 @@ def run_build_or_dev(
     project_root: Path,
     mode: str,
     toolchain_arg: str,
-    has_cargo_tauri: bool,
     release: bool,
-    bundle: bool = True,
+    bundle: bool = False,
     bundle_formats: Optional[str] = None,
+    ui_backend: str = "gpui",
 ) -> int:
-    src_tauri_dir = project_root / "src-tauri"
+    """Build, check, or run GitManager's native GPUI application and sidecars."""
+    if ui_backend != "gpui":
+        log_err(f"Unsupported desktop backend: {ui_backend}. GitManager builds with GPUI.")
+        return 2
+    if bundle:
+        log_err("GPUI installer packaging is not wired yet. Use --type app.")
+        return 2
 
     if mode == "check":
-        log_info("Running `cargo check` on Pure-Rust Tauri v2 backend...")
-        cmd = ["cargo"]
+        command = ["cargo"]
         if toolchain_arg:
-            cmd.append(toolchain_arg)
-        cmd.extend(["check", "--manifest-path", str(src_tauri_dir / "Cargo.toml")])
-        return run_command(cmd, work="Cargo check", progress="1/1")
+            command.append(toolchain_arg)
+        command.extend([
+            "check", "-p", "gitmanager-ui", "-p", "gitm-cli",
+            "-p", "crash-helper",
+            "-p", "gitmanager-server",
+        ])
+        return run_command(command, cwd=project_root, work="GPUI cargo check", progress="1/1")
 
-    if mode == "build" and os.environ.get("GITMANAGER_SKIP_CLOUD_NODE_BUNDLE") != "1":
-        cloud_node_result = prepare_cloud_node_deployment(project_root)
-        if cloud_node_result != 0:
-            return cloud_node_result
+    if mode not in ("build", "dev"):
+        log_err(f"Unsupported GPUI build mode: {mode}")
+        return 2
 
-    if mode == "build" and bundle:
-        prerequisite_result = verify_windows_installer_tools()
-        if prerequisite_result != 0:
-            return prerequisite_result
+    sidecar_result = build_gitm_sidecar(project_root, toolchain_arg, release, ui_backend="gpui")
+    if sidecar_result != 0:
+        return sidecar_result
 
-    if mode == "build" and platform.system() == "Windows":
+    if mode == "dev":
+        command = ["cargo"]
+        if toolchain_arg:
+            command.append(toolchain_arg)
+        command.extend(["run", "-p", "gitmanager-ui", "--bin", "gitmanager"])
+        target_triple = os.environ.get("CARGO_BUILD_TARGET", "").strip()
+        if target_triple:
+            command.extend(["--target", target_triple])
+        if release:
+            command.append("--release")
+        return run_command(command, cwd=project_root, work="GPUI dev", progress="1/1")
+
+    if platform.system() == "Windows":
         runtime_result = prepare_windows_python_runtime(project_root)
         if runtime_result != 0:
             return runtime_result
-        packaging_inputs_result = verify_windows_packaging_inputs(project_root)
+        packaging_inputs_result = verify_windows_packaging_inputs(project_root, ui_backend="gpui")
         if packaging_inputs_result != 0:
             return packaging_inputs_result
+        stage_result = stage_windows_mpdev_package(
+            project_root, toolchain_arg, release, ui_backend="gpui"
+        )
+        if stage_result != 0:
+            return stage_result
 
-    if mode == "build" and not has_cargo_tauri:
-        log_err("The Tauri CLI is required to create GitManager-Setup.exe. Install failed or pass --install-tauri-cli.")
-        return 1
-
-    if mode in ("build", "dev"):
-        sidecar_result = build_gitm_sidecar(project_root, toolchain_arg, release)
-        if sidecar_result != 0:
-            return sidecar_result
-
-    if has_cargo_tauri:
-        cmd = ["cargo"]
-        if toolchain_arg:
-            cmd.append(toolchain_arg)
-        if mode == "dev":
-            cmd.extend(["tauri", "dev"])
-        else:
-            cmd.extend(["tauri", "build"])
-            target_triple = os.environ.get("CARGO_BUILD_TARGET", "").strip()
-            if target_triple:
-                cmd.extend(["--target", target_triple])
-            if not bundle:
-                cmd.append("--no-bundle")
-            elif bundle_formats:
-                cmd.extend(["--bundles", bundle_formats])
-            elif target_triple == "armv7-unknown-linux-gnueabihf":
-                # Cross-built ARMv7 AppImages need a QEMU runtime; ship native
-                # Debian/RPM packages for this target in the first matrix pass.
-                cmd.extend(["--bundles", "deb,rpm"])
-            if not release:
-                cmd.append("--debug")
-            elif platform.system() == "Windows":
-                signing_config = prepare_windows_tauri_signing_config(project_root)
-                if signing_config is None:
-                    log_err("Could not prepare an explicit Windows signing override; refusing to build with an ambiguous signing configuration.")
-                    return 1
-                cmd.extend(["--config", str(signing_config.resolve())])
-        rc = run_command(cmd, cwd=src_tauri_dir, work=f"Tauri {mode}", progress="1/1")
-        if rc != 0 or mode != "build":
-            return rc
-
-        # Stage the Windows app resources for both app-only and installer outputs.
-        if platform.system() == "Windows":
-            stage_result = stage_windows_mpdev_package(project_root, toolchain_arg, release)
-            if stage_result != 0:
-                return stage_result
-
-        # NSIS remains the fallback setup executable. MPDEV is the required
-        # producer of both Windows MSI and MSIX installers for every Windows
-        # architecture selected by the local build script.
-        include_mpdev = False
-        if bundle and platform.system() == "Windows":
-            if name_windows_setup_installer(project_root, release) is None:
-                return 1
-            manifest_result, mpdev_manifest = prepare_master_packager_manifest(project_root)
-            if manifest_result != 0 or mpdev_manifest is None:
-                return manifest_result or 1
-            if os.environ.get("GITMANAGER_DEFER_MPDEV_PACKAGING") == "1":
-                # Release CI signs the staged binaries before it invokes MPDEV.
-                # Ordinary local builds always package MSI/MSIX immediately.
-                log_info("MPDEV manifest is ready; release signing runs before MSI/MSIX generation.")
-            else:
-                mpdev_result, mpdev_packages = build_master_packager_installers(project_root, mpdev_manifest)
-                if mpdev_result != 0 or not mpdev_packages:
-                    return mpdev_result or 1
-                include_mpdev = True
-        if publish_build_outputs(
-            project_root,
-            release,
-            bundle,
-            include_mpdev,
-            bundle_formats=bundle_formats,
-        ) != 0:
-            return 1
-        return 0
-
-    # Fallback direct Cargo execution
-    cmd = ["cargo"]
-    if toolchain_arg:
-        cmd.append(toolchain_arg)
-
-    if mode == "dev":
-        cmd.extend(["run", "--bin", "gitmanager", "--manifest-path", str(src_tauri_dir / "Cargo.toml")])
-    else:
-        cmd.extend(["build", "--bins", "--manifest-path", str(src_tauri_dir / "Cargo.toml")])
-        if release:
-            cmd.append("--release")
-
-    return run_command(cmd, cwd=project_root, work=f"Cargo {mode}", progress="1/1")
+    return publish_build_outputs(project_root, release, False, ui_backend="gpui")
 
 
 @tracked_work("Build command")
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="GitManager local dependency, architecture and installer build script"
+        description="GitManager native GPUI dependency, architecture and build script"
     )
     parser.add_argument(
         "mode",
@@ -3314,6 +3218,12 @@ def main() -> int:
         default="build",
         choices=["deps", "check", "dev", "build", "frontend-build", "frontend-dev", "prepare-runtime", "prepare-sidecar", "prepare-cloud-node", "setup-packaging-tools", "setup-build-tools"],
         help="Action: deps, check, dev, build, frontend-build, frontend-dev, prepare-runtime, prepare-sidecar, prepare-cloud-node, setup-packaging-tools, or setup-build-tools.",
+    )
+    parser.add_argument(
+        "--ui",
+        choices=["gpui"],
+        default="gpui",
+        help="Desktop UI backend: GPUI native desktop application.",
     )
     parser.add_argument(
         "--release",
@@ -3334,17 +3244,12 @@ def main() -> int:
     parser.add_argument(
         "--refresh-engine-source",
         action="store_true",
-        help="Force the Tauri frontend hook to resolve the newest CI-green Next.js Engine source.",
+        help="Refresh the pinned Next.js Engine source cache (only needed by legacy frontend tooling).",
     )
     parser.add_argument(
         "--verbose",
         action="store_true",
         help="Show gray diagnostic/debug lines during the build.",
-    )
-    parser.add_argument(
-        "--install-tauri-cli",
-        action="store_true",
-        help="Install the Rust tauri-cli crate if it is not already present.",
     )
     parser.add_argument(
         "--install-packaging-tools",
@@ -3361,13 +3266,13 @@ def main() -> int:
         "-type", "--type",
         dest="build_type",
         choices=["installer", "app"],
-        default="installer",
-        help="Output type: installer (default) or app (no installer bundle).",
+        default="app",
+        help="Output type: app (default). Installer packaging is not yet available for GPUI.",
     )
     parser.add_argument(
         "--master-packager",
         action="store_true",
-        help="Compatibility flag. MPDEV always builds Windows MSI and MSIX for --type=installer; this option is no longer required.",
+        help="Compatibility flag retained for older build invocations; has no effect on GPUI app builds.",
     )
     parser.add_argument(
         "-store", "--store",
@@ -3384,7 +3289,15 @@ def main() -> int:
     if args.refresh_engine_source:
         os.environ["GITMANAGER_ENGINE_REFRESH"] = "1"
     project_root = Path(__file__).resolve().parent
+    os.environ["GITMANAGER_BUILD_SHA"] = resolve_build_sha(project_root)
     os.environ["CARGO_TARGET_DIR"] = str(project_root / "build" / ".rcache")
+
+    if args.mode == "build" and args.build_type == "installer":
+        log_err("The native GPUI installer pipeline is not wired yet. Use --type app.")
+        return 2
+    if args.mode == "build" and args.store_target:
+        log_err("GPUI store packaging is not wired yet. The app build remains available with --type app.")
+        return 2
 
     if args.store_target and args.mode not in ("build", "setup-build-tools"):
         log_err("--store can only be used with the build or setup-build-tools actions.")
@@ -3447,25 +3360,18 @@ def main() -> int:
                 return 2
 
     log_info("=" * 72)
-    log_info("GitManager — Local Tauri v2 Dependency & Toolchain Manager")
+    log_info("GitManager — Native GPUI Build Manager")
     log_info("=" * 72)
 
-    check_os_system_dependencies()
-    sanitize_tauri_v2_config(project_root)
-
+    check_os_system_dependencies(args.ui)
     toolchain_arg = check_and_resolve_rust(project_root)
     if toolchain_arg is None:
         return 1
 
-    report_dependency_count(project_root, toolchain_arg)
+    report_dependency_count(project_root, toolchain_arg, ui_backend=args.ui)
     log_info(
         "Cargo's n/N progress meter counts compilation units (including build scripts and "
         "host/target variants), not unique crates; use the package-scoped dependency graph counts above."
-    )
-
-    has_cargo_tauri = check_tauri_rust_cli(
-        toolchain_arg,
-        auto_install=args.install_tauri_cli or args.mode == "build",
     )
 
     if args.mode == "deps":
@@ -3479,7 +3385,7 @@ def main() -> int:
             return target_result
 
     if args.mode == "prepare-sidecar":
-        return build_gitm_sidecar(project_root, toolchain_arg, is_release)
+        return build_gitm_sidecar(project_root, toolchain_arg, is_release, ui_backend=args.ui)
 
     if args.mode == "build" and os.environ.get("GITMANAGER_SKIP_CLOUD_NODE_BUNDLE") != "1":
         cloud_node_result = prepare_cloud_node_deployment(project_root)
@@ -3513,9 +3419,9 @@ def main() -> int:
                     project_root=project_root,
                     mode="build",
                     toolchain_arg=toolchain_arg,
-                    has_cargo_tauri=has_cargo_tauri,
                     release=is_release,
                     bundle=False,
+                    ui_backend=args.ui,
                 )
                 compile_results.append((target, result))
                 if result == 0:
@@ -3539,7 +3445,6 @@ def main() -> int:
                         store=args.store_target,
                         target=target,
                         toolchain_arg=toolchain_arg,
-                        has_cargo_tauri=has_cargo_tauri,
                         release=is_release,
                         already_compiled=True,
                     )
@@ -3580,9 +3485,9 @@ def main() -> int:
                     project_root=project_root,
                     mode="build",
                     toolchain_arg=toolchain_arg,
-                    has_cargo_tauri=has_cargo_tauri,
                     release=is_release,
                     bundle=False,
+                    ui_backend=args.ui,
                 )
                 compile_results.append((target, result))
                 if result == 0:
@@ -3633,9 +3538,9 @@ def main() -> int:
                 project_root=project_root,
                 mode="build",
                 toolchain_arg=toolchain_arg,
-                has_cargo_tauri=has_cargo_tauri,
                 release=is_release,
                 bundle=False,
+                ui_backend=args.ui,
             )
             results.append((target, result))
             if result == 0:
@@ -3657,9 +3562,9 @@ def main() -> int:
         project_root=project_root,
         mode=args.mode,
         toolchain_arg=toolchain_arg,
-        has_cargo_tauri=has_cargo_tauri,
         release=is_release,
         bundle=args.build_type == "installer",
+        ui_backend=args.ui,
     )
 
 

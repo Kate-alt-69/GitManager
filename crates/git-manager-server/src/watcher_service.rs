@@ -124,7 +124,7 @@ fn check_single_repo_for_remote_update_locked(repo_path: &Path) -> Option<RepoUp
 
 /// Checks the service-owned repository index for upstream updates.
 /// This path deliberately never walks scan roots; repository discovery belongs
-/// to gitmanager.service and is refreshed independently of the UI.
+/// to gitmanager.server and is refreshed independently of the UI.
 pub fn check_all_repos_for_updates(_root_paths: Vec<String>) -> Vec<RepoUpdateNotification> {
     let repositories = match load_persisted_repository_index() {
         Ok(Some(index)) => index.repositories,
@@ -213,7 +213,7 @@ fn apply_repository_update_locked(repo_path: &Path) -> Result<String, String> {
 
     let mut head_ref = repo.head().map_err(|e| e.to_string())?;
     head_ref
-        .set_target(fetch_commit_oid, "GitManager background service fast-forward update")
+        .set_target(fetch_commit_oid, "GitManager background server fast-forward update")
         .map_err(|e| e.to_string())?;
 
     Ok(format!(
@@ -224,6 +224,7 @@ fn apply_repository_update_locked(repo_path: &Path) -> Result<String, String> {
     ))
 }
 
+#[allow(dead_code)]
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(bytes.len() * 2);

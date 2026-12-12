@@ -125,7 +125,7 @@ pub fn restart_archive_watchers(preferences: &AppPreferences) -> bool {
     restart_archive_watchers_with_scan(preferences, None)
 }
 
-/// Starts archive watchers from the repository list published by gitmanager.service.
+/// Starts archive watchers from the repository list published by gitmanager.server.
 /// This prevents a second full directory scan over the configured roots.
 pub fn restart_archive_watchers_with_repositories(
     preferences: &AppPreferences,

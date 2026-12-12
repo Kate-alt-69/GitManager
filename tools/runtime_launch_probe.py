@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch the Linux Tauri UI directly while satisfying its crash-helper heartbeat contract."""
+"""Launch the Linux GPUI UI directly and verify its native crash-helper heartbeat."""
 
 from __future__ import annotations
 
@@ -125,7 +125,7 @@ def main() -> int:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
-            print(f"Started GitManager UI (pid={process.pid}); observing for {args.duration}s.")
+            print(f"Started GitManager GPUI (pid={process.pid}); observing for {args.duration}s.")
             deadline = time.monotonic() + args.duration
             while time.monotonic() < deadline:
                 exit_code = process.poll()
@@ -139,7 +139,7 @@ def main() -> int:
         with server.lock:
             heartbeat_count = server.heartbeats
         if heartbeat_count < 1:
-            print("The UI stayed alive but never reported a frontend heartbeat.")
+            print("The GPUI process stayed alive but never reported a native UI heartbeat.")
             print(tail(args.log))
             return 1
 
