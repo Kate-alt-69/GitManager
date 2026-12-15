@@ -2,7 +2,7 @@
 //! TaskManager lanes with persistent server `activity.log` / `activity-detail.log`
 //! records across four clean underline sub-tabs (`Feed`, `Queue`, `History`, `Alerts`).
 
-use crate::icons::{open_external_url, render_ring_spinner};
+use crate::icons::render_ring_spinner;
 use crate::main_view::{element_key, MainView};
 use crate::server::WorkspaceStore;
 use gpui_kit::component::{button::Button, h_flex, v_flex, ActiveTheme as _, StyledExt as _};
@@ -258,6 +258,215 @@ pub fn render_activity_detail(
 					container = container.child(active_list);
 				}
 
+				// Dedicated Activity Detail view when a specific activity record is selected
+				if let Some(selected_id) = view.selected_activity_id.as_deref() {
+					if let Some(record) = snapshot
+						.activity_log
+						.iter()
+						.find(|r| r.activity_id == selected_id)
+					{
+						let dot_color = status_dot_color(&record.status, dark);
+						let ts_label = format_timestamp_ms(record.timestamp_ms);
+						let detail_text = gitmanager_core::activity_log::load_activity_detail(&record.activity_id)
+							.ok()
+							.flatten()
+							.and_then(|rec| rec.details)
+							.or_else(|| record.details.clone())
+							.unwrap_or_else(|| "No additional detail lines recorded in activity-detail.log.".to_string());
+
+						// Compute elapsed duration if a matching earlier queued event exists for the same repo/action
+						let duration_label = snapshot
+							.activity_log
+							.iter()
+							.find(|other| {
+								other.activity_id != record.activity_id
+									&& other.repository == record.repository
+									&& other.kind == record.kind
+									&& other.timestamp_ms <= record.timestamp_ms
+									&& (record.timestamp_ms - other.timestamp_ms) <= 300_000
+							})
+							.map(|earlier| {
+								let ms = record.timestamp_ms.saturating_sub(earlier.timestamp_ms);
+								if ms < 1000 {
+									format!("{ms} ms")
+								} else {
+									format!("{:.2} s", ms as f64 / 1000.0)
+								}
+							})
+							.unwrap_or_else(|| "Instant / < 1 s".to_string());
+
+						let requester = if record.summary.to_ascii_lowercase().contains("auto")
+							|| record.kind.to_ascii_lowercase().contains("monitor")
+						{
+							"gitmanager.server (BGW)"
+						} else if record.summary.to_ascii_lowercase().contains("alert") {
+							"Notification Action (Mini)"
+						} else {
+							"User / Task Manager"
+						};
+
+						let mut commands: Vec<String> = Vec::new();
+						let mut repo_path_line: Option<String> = None;
+						for line in detail_text.lines() {
+							let trimmed = line.trim();
+							if let Some(cmd) = trimmed.strip_prefix("Command:") {
+								commands.push(cmd.trim().to_string());
+							} else if let Some(path) = trimmed.strip_prefix("Path:") {
+								repo_path_line = Some(path.trim().trim_start_matches(r"\?").to_string());
+							}
+						}
+
+						let mut cmd_card = v_flex()
+							.w_full()
+							.border_1()
+							.border_color(border_color)
+							.rounded(px(6.))
+							.bg(surface_bg)
+							.child(
+								h_flex()
+									.justify_between()
+									.px_3()
+									.py_2()
+									.bg(subtle_bg)
+									.child(div().text_xs().font_semibold().child("Executed Commands & Results"))
+									.child(div().text_xs().text_color(cx.theme().muted_foreground).child(ts_label.clone())),
+							);
+
+						if commands.is_empty() {
+							cmd_card = cmd_card.child(
+								div()
+									.px_3()
+									.py_2p5()
+									.border_t_1()
+									.border_color(border_color)
+									.text_xs()
+									.text_color(cx.theme().muted_foreground)
+									.child(format!("Action: {} · Status: {}", record.kind, record.status)),
+							);
+						} else {
+							for cmd in commands {
+								cmd_card = cmd_card.child(
+									h_flex()
+										.w_full()
+										.items_center()
+										.justify_between()
+										.gap_3()
+										.px_3()
+										.py_2()
+										.border_t_1()
+										.border_color(border_color)
+										.child(
+											h_flex()
+												.items_center()
+												.gap_2()
+												.child(div().w(px(7.)).h(px(7.)).rounded_full().bg(dot_color))
+												.child(div().text_xs().font_semibold().child(cmd)),
+										)
+										.child(
+											div()
+												.text_xs()
+												.text_color(dot_color)
+												.child(record.status.clone()),
+										),
+								);
+							}
+						}
+
+						let meta_card = |label: &'static str, value: String| {
+							v_flex()
+								.flex_1()
+								.min_w(px(140.))
+								.p_3()
+								.gap_1()
+								.rounded(px(6.))
+								.bg(surface_bg)
+								.border_1()
+								.border_color(border_color)
+								.child(div().text_xs().text_color(cx.theme().muted_foreground).child(label))
+								.child(div().text_xs().font_semibold().truncate().child(value))
+						};
+
+						let detail_page = v_flex()
+							.w_full()
+							.gap_3()
+							.child(
+								div()
+									.id("activity-detail-back")
+									.cursor_pointer()
+									.text_xs()
+									.font_medium()
+									.text_color(cx.theme().muted_foreground)
+									.hover(|s| s.text_color(cx.theme().foreground))
+									.on_click(cx.listener(|this, _, _, cx| {
+										this.selected_activity_id = None;
+										cx.notify();
+									}))
+									.child("← Back to Activity Log"),
+							)
+							.child(
+								v_flex()
+									.gap_1()
+									.child(
+										h_flex()
+											.items_center()
+											.gap_2()
+											.child(div().w(px(8.)).h(px(8.)).rounded_full().bg(dot_color))
+											.child(div().text_base().font_bold().child(format!(
+												"{} — {}",
+												record.repository, record.summary
+											))),
+									)
+									.when_some(repo_path_line, |el, path| {
+										el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(path))
+									}),
+							)
+							.child(
+								h_flex()
+									.w_full()
+									.gap_2p5()
+									.child(meta_card("Status", record.status.clone()))
+									.child(meta_card("Requested By", requester.to_string()))
+									.child(meta_card("When", ts_label.clone()))
+									.child(meta_card("Duration", duration_label)),
+							)
+							.child(cmd_card)
+							.child(
+								v_flex()
+									.w_full()
+									.border_1()
+									.border_color(border_color)
+									.rounded(px(6.))
+									.bg(surface_bg)
+									.child(
+										h_flex()
+											.justify_between()
+											.px_3()
+											.py_2()
+											.bg(subtle_bg)
+											.child(div().text_xs().font_semibold().child("Execution Log"))
+											.child(
+												div()
+													.text_xs()
+													.text_color(cx.theme().muted_foreground)
+													.child(format!("{} · activity-detail.log", record.activity_id)),
+											),
+									)
+									.child(
+										div()
+											.w_full()
+											.p_3()
+											.border_t_1()
+											.border_color(border_color)
+											.text_xs()
+											.text_color(cx.theme().foreground)
+											.child(detail_text),
+									),
+							);
+
+						return v_flex().w_full().gap_3().child(header).child(tabs).child(detail_page);
+					}
+				}
+
 				// Persistent activity.log / activity-detail.log rows
 				if !snapshot.activity_log.is_empty() {
 					let mut log_list = v_flex()
@@ -270,7 +479,6 @@ pub fn render_activity_detail(
 					for record in snapshot.activity_log.iter().take(60) {
 						let key = element_key(&record.activity_id);
 						let act_id = record.activity_id.clone();
-						let is_expanded = view.selected_activity_id.as_deref() == Some(record.activity_id.as_str());
 						let dot_color = status_dot_color(&record.status, dark);
 						let ts_label = format_timestamp_ms(record.timestamp_ms);
 
@@ -287,11 +495,7 @@ pub fn render_activity_detail(
 							.border_color(border_color)
 							.hover(|s| s.bg(subtle_bg))
 							.on_click(cx.listener(move |this, _, _, cx| {
-								if this.selected_activity_id.as_deref() == Some(act_id.as_str()) {
-									this.selected_activity_id = None;
-								} else {
-									this.selected_activity_id = Some(act_id.clone());
-								}
+								this.selected_activity_id = Some(act_id.clone());
 								cx.notify();
 							}))
 							.child(
@@ -315,7 +519,7 @@ pub fn render_activity_detail(
 											.text_xs()
 											.truncate()
 											.text_color(cx.theme().muted_foreground)
-											.child(format!("{} — {}", record.title, record.summary)),
+											.child(record.summary.clone()),
 									),
 							)
 							.child(
@@ -333,67 +537,20 @@ pub fn render_activity_detail(
 										div()
 											.text_xs()
 											.text_color(cx.theme().muted_foreground)
-											.child(ts_label.clone()),
+											.child(ts_label),
+									)
+									.child(
+										div()
+											.text_xs()
+											.text_color(cx.theme().muted_foreground)
+											.child("›"),
 									),
 							);
 
 						log_list = log_list.child(row);
-
-						if is_expanded {
-							let mut detail_box = v_flex()
-								.w_full()
-								.px_4()
-								.py_2p5()
-								.gap_1p5()
-								.bg(subtle_bg)
-								.border_b_1()
-								.border_color(border_color)
-								.text_xs()
-								.child(
-									h_flex()
-										.items_center()
-										.justify_between()
-										.gap_2()
-										.child(
-											div()
-												.font_semibold()
-												.child(format!(
-													"{} · {} · {}",
-													record.activity_id, record.kind, record.status
-												)),
-										)
-										.child(
-											div()
-												.text_color(cx.theme().muted_foreground)
-												.child("activity-detail.log"),
-										),
-								);
-
-							if let Some(details) = record.details.as_deref().filter(|d| !d.trim().is_empty()) {
-								detail_box = detail_box.child(
-									div()
-										.text_xs()
-										.text_color(cx.theme().foreground)
-										.child(details.to_string()),
-								);
-							}
-							if let Some(url) = record.url.clone() {
-								detail_box = detail_box.child(
-									h_flex().pt_1().child(
-										Button::new(("activity-open-url", key))
-											.label("Open in Browser")
-											.on_click(move |_, _, _| {
-												let _ = open_external_url(&url);
-											}),
-									),
-								);
-							}
-							log_list = log_list.child(detail_box);
-						}
 					}
 					container = container.child(log_list);
 				}
-
 				container
 			}
 		}
@@ -563,24 +720,46 @@ pub fn render_activity_detail(
 					.bg(surface_bg);
 				for item in snapshot.notifications.iter().take(24) {
 					let key = element_key(&item.id);
+					let open_id = item.id.clone();
+					let open_repo = item.repository_path.clone();
+					let row_open_id = item.id.clone();
+					let row_open_repo = item.repository_path.clone();
 					let read_id = item.id.clone();
 					let dismiss_id = item.id.clone();
 					list = list.child(
 						h_flex()
+							.id(("activity-alert-row", key))
 							.w_full()
+							.cursor_pointer()
 							.items_center()
 							.justify_between()
 							.gap_3()
 							.px_3()
-							.py_2()
+							.py_2p5()
 							.border_b_1()
 							.border_color(border_color)
+							.hover(|s| s.bg(subtle_bg))
+							.on_click(cx.listener(move |_, _, _, cx| {
+								crate::action_notif_mini::launch_action_notif_mini(
+									row_open_repo.clone(),
+									row_open_id.clone(),
+									cx,
+								);
+							}))
 							.child(
 								v_flex()
 									.min_w_0()
 									.flex_1()
 									.gap_0p5()
-									.child(div().text_xs().font_semibold().child(item.title.clone()))
+									.child(
+										h_flex()
+											.items_center()
+											.gap_2()
+											.when(!item.read, |r| {
+												r.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(cx.theme().primary))
+											})
+											.child(div().text_xs().font_semibold().child(item.title.clone())),
+									)
 									.child(
 										div()
 											.text_xs()
@@ -592,6 +771,17 @@ pub fn render_activity_detail(
 								h_flex()
 									.items_center()
 									.gap_1p5()
+									.child(
+										Button::new(("activity-alert-open", key))
+											.label("Review")
+											.on_click(cx.listener(move |_, _, _, cx| {
+												crate::action_notif_mini::launch_action_notif_mini(
+													open_repo.clone(),
+													open_id.clone(),
+													cx,
+												);
+											})),
+									)
 									.when(!item.read, |el| {
 										el.child(
 											Button::new(("activity-alert-read", key))

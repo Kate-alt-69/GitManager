@@ -1,4 +1,6 @@
-use gitmanager_ui::{main_view::{ActiveMainWindow, MainView}, mini::MiniSurface, mini_config::{MiniLaunchConfig, MiniSize}, server::{GitManagerServer, WorkspaceHandle, WorkspaceStore}};
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use gitmanager_ui::{main_view::{ActiveMainWindow, MainView}, mini::MiniSurface, mini_config::{MiniLaunchConfig, MiniSize}, server::{WorkspaceHandle, WorkspaceStore}};
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::{AppContext as _, *};
 use std::ffi::OsString;
@@ -88,9 +90,25 @@ fn main() {
         }
     };
     let mini_mode = mini_config.is_some();
-    let initial_theme_dark = GitManagerServer::load_workspace()
-        .map(|snapshot| snapshot.preferences.theme_mode == "dark")
-        .unwrap_or(false);
+    let force_init = args.iter().any(|arg| arg == "--init");
+    // Instant local-disk preferences check (zero IPC blocking before opening a window!).
+    // If data/ was wiped or preferences.json doesn't exist yet, open the frameless --init / Setup window immediately.
+    let local_prefs = gitmanager_core::app_preferences::load_background_preferences().ok();
+    let needs_first_run_setup = force_init
+        || local_prefs
+            .as_ref()
+            .map(|prefs| !prefs.first_run_complete)
+            .unwrap_or(true);
+    let initial_theme_dark = local_prefs
+        .as_ref()
+        .map(|prefs| {
+            if !prefs.first_run_complete {
+                true
+            } else {
+                prefs.theme_mode != "light"
+            }
+        })
+        .unwrap_or(true);
     let heartbeat_stop = Arc::new(AtomicBool::new(false));
     let thread_stop = heartbeat_stop.clone();
     let heartbeat_thread = std::thread::Builder::new()
@@ -148,11 +166,96 @@ fn main() {
                     app_id: Some("gitmanager-mini".into()),
                     ..Default::default()
                 };
-                gpui_kit::open_window(options, cx, move |window, cx| {
-                    let view = cx.new(|cx| MiniSurface::new_configured(config, window, cx));
-                    cx.new(|cx| Root::new(view, window, cx))
-                })
-                .detach_and_log_err(cx);
+                if config.panel == "action-notif" {
+                    gitmanager_ui::action_notif_mini::open_action_notif_mini_window(config, cx);
+                } else if config.panel == "git-gitignore-setting" {
+                    gitmanager_ui::git_files_mini::open_gitignore_mini_window(config, cx);
+                } else if config.panel == "git-submodules-setting" {
+                    gitmanager_ui::git_files_mini::open_submodules_mini_window(config, cx);
+                } else if config.panel == "action-run" {
+                    gitmanager_ui::action_run_mini::open_action_run_mini_window(config, None, cx);
+                } else if config.panel == "account-token" {
+                    let provider_raw = match &config.target {
+                        gitmanager_ui::mini_config::MiniTarget::Repository(r) => r.clone(),
+                        gitmanager_ui::mini_config::MiniTarget::Path(p) => p.to_string_lossy().to_string(),
+                    };
+                    let (provider, default_host) = match provider_raw.to_ascii_lowercase().as_str() {
+                        "gitbucket" => ("gitbucket".to_string(), "localhost:8080".to_string()),
+                        "gitlab" => ("gitlab".to_string(), "gitlab.com".to_string()),
+                        _ => ("bitbucket".to_string(), "bitbucket.org".to_string()),
+                    };
+                    let mut tok_opts = options;
+                    tok_opts.is_resizable = false;
+                    tok_opts.titlebar = Some(TitlebarOptions {
+                        title: Some(format!("GitManager Mini · {provider} Access Token").into()),
+                        ..Default::default()
+                    });
+                    gpui_kit::open_window(tok_opts, cx, move |window, cx| {
+                        gitmanager_ui::icons::apply_native_window_icon();
+                        let view = cx.new(|cx| {
+                            gitmanager_ui::account_token_mini::AccountTokenMiniView::new(
+                                provider,
+                                default_host,
+                                String::new(),
+                                window,
+                                cx,
+                            )
+                        });
+                        cx.new(|cx| Root::new(view, window, cx))
+                    })
+                    .detach_and_log_err(cx);
+                } else {
+                let is_commit_tool = config.panel == "commit-tool"
+                    || (config.panel == "commit"
+                        && !matches!(
+                            config.target_type,
+                            Some(gitmanager_ui::mini_config::MiniTargetType::Commit(_))
+                        ));
+                if is_commit_tool {
+                    let repo_path = match &config.target {
+                        gitmanager_ui::mini_config::MiniTarget::Path(p) => p.to_string_lossy().to_string(),
+                        gitmanager_ui::mini_config::MiniTarget::Repository(r) => r.clone(),
+                    };
+                    let repo_name = std::path::Path::new(&repo_path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("Repository")
+                        .to_string();
+                    let branch = std::process::Command::new("git")
+                        .current_dir(&repo_path)
+                        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                        .filter(|b| !b.is_empty())
+                        .unwrap_or_else(|| "HEAD".to_string());
+                    let mut commit_opts = options;
+                    commit_opts.titlebar = Some(TitlebarOptions {
+                        title: Some(format!("GitManager Mini · Commit — {repo_name}").into()),
+                        ..Default::default()
+                    });
+                    gpui_kit::open_window(commit_opts, cx, move |window, cx| {
+                        gitmanager_ui::icons::apply_native_window_icon();
+                        let view = cx.new(|cx| {
+                            gitmanager_ui::commit_mini::CommitMiniView::new(
+                                repo_name, repo_path, branch, window, cx,
+                            )
+                        });
+                        cx.new(|cx| Root::new(view, window, cx))
+                    })
+                    .detach_and_log_err(cx);
+                } else {
+                    gpui_kit::open_window(options, cx, move |window, cx| {
+                        gitmanager_ui::icons::apply_native_window_icon();
+                        let view = cx.new(|cx| MiniSurface::new_configured(config, window, cx));
+                        cx.new(|cx| Root::new(view, window, cx))
+                    })
+                    .detach_and_log_err(cx);
+                }
+                }
+            } else if needs_first_run_setup {
+                gitmanager_ui::setup_mini::open_setup_mini_window_with_mode(force_init, cx);
             } else {
                 let options = WindowOptions {
                     window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
@@ -162,6 +265,7 @@ fn main() {
                     ..Default::default()
                 };
                 gpui_kit::open_window(options, cx, |window, cx| {
+                    gitmanager_ui::icons::apply_native_window_icon();
                     let view = cx.new(|cx| MainView::new(window, cx));
                     cx.new(|cx| Root::new(view, window, cx))
                 })

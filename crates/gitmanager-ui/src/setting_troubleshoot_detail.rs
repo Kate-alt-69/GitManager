@@ -11,6 +11,7 @@ use gpui_kit::{Styled as _, *};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
 	General,
+	Accounts,
 	Troubleshoot,
 }
 

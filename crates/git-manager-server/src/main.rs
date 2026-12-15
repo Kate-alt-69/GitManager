@@ -99,9 +99,16 @@ fn run_repo_query_cli(spec: &str, force_ipc: bool) -> Result<String, String> {
 		Ok(value) => value,
 		Err(ipc_error) if force_ipc => return Err(ipc_error),
 		Err(_) => {
-			let local_response = gitmanager_core::repo_ipc::execute_repo_ipc_query(&query)?;
-			serde_json::to_value(local_response)
-				.map_err(|error| format!("Could not serialize repository IPC response: {error}"))?
+			// Task core.exe as the operational engine when present, falling back in-process.
+			let core_req = serde_json::json!({ "action": "repo_query", "spec": spec });
+			match gitmanager_server::core_driver::execute_core_task(&core_req) {
+				Ok(value) => value,
+				Err(_) => {
+					let local_response = gitmanager_core::repo_ipc::execute_repo_ipc_query(&query)?;
+					serde_json::to_value(local_response)
+						.map_err(|error| format!("Could not serialize repository IPC response: {error}"))?
+				}
+			}
 		}
 	};
 

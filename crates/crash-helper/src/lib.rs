@@ -1495,20 +1495,16 @@ fn list_notifications(state: &ServiceState) -> ServiceResponse {
 
 #[cfg(feature = "notification-storage")]
 fn mark_notification_read(state: &ServiceState, id: String) -> ServiceResponse {
-    repository_data_response(
-        state,
-        "Notification read update",
-        gitmanager_core::notification_center::mark_notification_read(&id),
-    )
+    let result = gitmanager_core::notification_center::mark_notification_read(&id)
+        .map(|()| serde_json::json!({ "ok": true, "id": id, "read": true }));
+    repository_data_response(state, "Notification read update", result)
 }
 
 #[cfg(feature = "notification-storage")]
 fn dismiss_notification(state: &ServiceState, id: String) -> ServiceResponse {
-    repository_data_response(
-        state,
-        "Notification dismissal",
-        gitmanager_core::notification_center::dismiss_notification(&id),
-    )
+    let result = gitmanager_core::notification_center::dismiss_notification(&id)
+        .map(|()| serde_json::json!({ "ok": true, "id": id, "dismissed": true }));
+    repository_data_response(state, "Notification dismissal", result)
 }
 
 #[cfg(feature = "notification-storage")]

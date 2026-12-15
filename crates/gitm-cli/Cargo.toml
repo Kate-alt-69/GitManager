@@ -3,17 +3,13 @@ name = "gitm-cli"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Native GitManager repository archive and recovery CLI"
+description = "Fast GitManager CLI & Windowing TUI frontend (delegates all operations to core.exe and opens GitManager UI when installed)"
 
 [[bin]]
 name = "gitm"
 path = "src/main.rs"
 
 [dependencies]
-serde_json = "1"
-walkdir = "2"
-url = "2"
-git2 = { version = "0.20.4", default-features = false, features = ["https", "ssh"] }
-unicode-width = "0.2"
-gitmanager-archive = { path = "../archive-core" }
 crossterm = "0.28"
+serde_json = "1"
+unicode-width = "0.2"

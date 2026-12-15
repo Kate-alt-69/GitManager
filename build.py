@@ -916,6 +916,7 @@ def stage_windows_mpdev_package(
     if ui_backend == "gpui":
         sidecars = {
             "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
+            "core.exe": sidecar_dir / f"core-{triple}.exe",
             "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
             "gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe",
         }
@@ -923,6 +924,7 @@ def stage_windows_mpdev_package(
     else:
         sidecars = {
             "gitm.exe": sidecar_dir / f"gitm-{triple}.exe",
+            "core.exe": sidecar_dir / f"core-{triple}.exe",
             "gitmanager-setup.exe": sidecar_dir / f"gitmanager-setup-{triple}.exe",
             "crash_helper.exe": sidecar_dir / f"crash_helper-{triple}.exe",
             "gitmanager.server.exe": sidecar_dir / f"gitmanager.server-{triple}.exe",
@@ -986,7 +988,7 @@ def stage_windows_mpdev_package(
 
     log_ok(f"Staged complete Windows app payload: {staging}")
     log_info(
-        f"Included {main_name}, crash_helper.exe, gitmanager.server.exe, gitm.exe, "
+        f"Included {main_name}, crash_helper.exe, gitmanager.server.exe, gitm.exe, core.exe, "
         "cleaner and private CPython."
         if ui_backend == "gpui"
         else "Included gitmanager.exe, crash_helper.exe, background service, gitm, setup helper, cleaner and private CPython."
@@ -1506,7 +1508,7 @@ def report_dependency_count(project_root: Path, toolchain_arg: str, ui_backend: 
 
     app_package = "gitmanager-ui" if ui_backend == "gpui" else "git-manager"
     package_graphs: Dict[str, set] = {}
-    for package in (app_package, "gitm-cli", "gitmanager-setup", "crash-helper", "gitmanager-server"):
+    for package in (app_package, "gitm-cli", "gitmanager-core-bin", "gitmanager-setup", "crash-helper", "gitmanager-server"):
         command = command_prefix + [
             "tree",
             "--package", package,
@@ -1531,6 +1533,7 @@ def report_dependency_count(project_root: Path, toolchain_arg: str, ui_backend: 
     app_count = len(package_graphs.get(app_package, set()))
     sidecar_packages = (
         package_graphs.get("gitm-cli", set())
+        | package_graphs.get("gitmanager-core-bin", set())
         | package_graphs.get("gitmanager-setup", set())
         | package_graphs.get("crash-helper", set())
         | package_graphs.get("gitmanager-server", set())
@@ -2288,6 +2291,7 @@ def build_gitm_sidecar(
 
     artifacts = [
         (binary_dir / f"gitm{executable_suffix}", f"gitm-{binary_triple}{executable_suffix}"),
+        (binary_dir / f"core{executable_suffix}", f"core-{binary_triple}{executable_suffix}"),
         (
             binary_dir / f"crash_helper{executable_suffix}",
             f"crash_helper-{binary_triple}{executable_suffix}",
@@ -2355,6 +2359,7 @@ def build_gitm_sidecar(
             for package in (
                 "gitmanager-ui",
                 "gitm-cli",
+                "gitmanager-core-bin",
                 "crash-helper",
                 "gitmanager-server",
             ):
@@ -2377,6 +2382,7 @@ def build_gitm_sidecar(
         command.extend([
             "-p", "gitmanager-ui",
             "-p", "gitm-cli",
+            "-p", "gitmanager-core-bin",
             "-p", "crash-helper",
             "-p", "gitmanager-server",
             "--bins",
@@ -2595,6 +2601,61 @@ def prompt_build_selection() -> str:
 
 
 @tracked_work("Local build target selection")
+def prompt_build_installers(selected_targets: list[BuildTarget]) -> bool:
+    """Ask interactively whether to build installers for the selected OS target(s)."""
+    if not sys.stdin.isatty():
+        return False
+    target_summary = ", ".join(target.selector for target in selected_targets) or "selected targets"
+    while True:
+        try:
+            answer = input(f"Build installers for selected ({target_summary})? [y/N]: ").strip().lower()
+        except EOFError:
+            return False
+        if answer in ("", "n", "no"):
+            return False
+        if answer in ("y", "yes"):
+            return True
+        log_warn("Please enter 'y' (yes) or 'n' (no).")
+
+
+def package_gpui_local_target(
+    project_root: Path,
+    target: BuildTarget,
+    release: bool,
+) -> int:
+    """Package standalone GPUI installers for the selected target."""
+    if target.platform != "windows":
+        log_warn(
+            f"GPUI installer packaging is currently wired for Windows NSIS; "
+            f"skipping installer step for {target.selector} (app binaries are ready)."
+        )
+        return 0
+
+    profile = "release" if release else "debug"
+    profile_dir = target_profile_dir(project_root, release)
+    nsis_tool = project_root / "tools" / "package_windows_nsis.py"
+    if not nsis_tool.is_file():
+        log_err(f"Missing Windows NSIS packager script: {nsis_tool}")
+        return 1
+
+    out_exe = profile_dir / "bundle" / "nsis" / "GitManager-Setup.exe"
+    return run_command(
+        [
+            sys.executable,
+            str(nsis_tool),
+            "--profile",
+            profile,
+            "--profile-dir",
+            str(profile_dir),
+            "--out-file",
+            str(out_exe),
+        ],
+        cwd=project_root,
+        work=f"NSIS installer ({target.selector})",
+        progress="1/1",
+    )
+
+
 def resolve_local_build_targets(selection: str) -> List[BuildTarget]:
     """Resolve a selector into targets that the current machine can actually build."""
     kind, selected = parse_build_selection(selection)
@@ -3266,8 +3327,8 @@ def main() -> int:
         "-type", "--type",
         dest="build_type",
         choices=["installer", "app"],
-        default="app",
-        help="Output type: app (default). Installer packaging is not yet available for GPUI.",
+        default=None,
+        help="Output type: app or installer (if omitted during interactive OS selection, you will be prompted).",
     )
     parser.add_argument(
         "--master-packager",
@@ -3292,9 +3353,7 @@ def main() -> int:
     os.environ["GITMANAGER_BUILD_SHA"] = resolve_build_sha(project_root)
     os.environ["CARGO_TARGET_DIR"] = str(project_root / "build" / ".rcache")
 
-    if args.mode == "build" and args.build_type == "installer":
-        log_err("The native GPUI installer pipeline is not wired yet. Use --type app.")
-        return 2
+
     if args.mode == "build" and args.store_target:
         log_err("GPUI store packaging is not wired yet. The app build remains available with --type app.")
         return 2
@@ -3336,12 +3395,19 @@ def main() -> int:
     if args.mode == "build":
         log_work("Build selection", "1/2", "WORKING", "Resolving the requested local architectures...")
         try:
+            interactive_selection = args.build_target is None
             selection = args.build_target or prompt_build_selection()
             selected_targets = resolve_local_build_targets(selection)
             log_work("Build selection", "2/2", "DONE", f"Selected {len(selected_targets)} local target(s).")
         except (RuntimeError, ValueError) as error:
             log_err(str(error))
             return 2
+
+        if args.build_type is None:
+            if interactive_selection and not args.store_target:
+                args.build_type = "installer" if prompt_build_installers(selected_targets) else "app"
+            else:
+                args.build_type = "app"
 
         if args.store_target:
             expected_platform = "linux" if args.store_target == "flatpak" else "windows"
@@ -3468,9 +3534,21 @@ def main() -> int:
 
         if args.build_type == "installer":
             if any(target.platform == "windows" for target in selected_targets):
-                prerequisite_result = verify_windows_installer_tools()
-                if prerequisite_result != 0:
-                    return prerequisite_result
+                if args.ui == "gpui":
+                    refresh_windows_packaging_path()
+                    nsis_ok = bool(shutil.which("makensis")) or any(
+                        (d / "makensis.exe").is_file() for d in windows_packaging_tool_dirs()
+                    )
+                    if not nsis_ok:
+                        log_err(
+                            "NSIS (makensis.exe) is required to build the Windows installer. "
+                            "Install it with: winget install --id NSIS.NSIS --exact"
+                        )
+                        return 1
+                else:
+                    prerequisite_result = verify_windows_installer_tools()
+                    if prerequisite_result != 0:
+                        return prerequisite_result
 
             compile_results = []
             log_work(
@@ -3506,12 +3584,19 @@ def main() -> int:
                 )
                 for index, target in enumerate(successful_targets, start=1):
                     configure_local_target(project_root, target)
-                    result = package_local_target(
-                        project_root=project_root,
-                        target=target,
-                        toolchain_arg=toolchain_arg,
-                        release=is_release,
-                    )
+                    if args.ui == "gpui":
+                        result = package_gpui_local_target(
+                            project_root=project_root,
+                            target=target,
+                            release=is_release,
+                        )
+                    else:
+                        result = package_local_target(
+                            project_root=project_root,
+                            target=target,
+                            toolchain_arg=toolchain_arg,
+                            release=is_release,
+                        )
                     package_results.append((target, result))
                     if result == 0:
                         log_ok(f"Created all installers for {target.selector} ({index}/{len(successful_targets)}).")

@@ -2708,12 +2708,8 @@ name = "gitm-cli"
 version = "0.1.0"
 dependencies = [
  "crossterm",
- "git2",
- "gitmanager-archive",
  "serde_json",
  "unicode-width",
- "url",
- "walkdir",
 ]
 
 [[package]]
@@ -2745,6 +2741,21 @@ dependencies = [
  "git2",
  "serde",
  "serde_json",
+ "walkdir",
+]
+
+[[package]]
+name = "gitmanager-core-bin"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "git2",
+ "gitmanager-archive",
+ "gitmanager-core",
+ "serde",
+ "serde_json",
+ "unicode-width",
+ "url",
  "walkdir",
 ]
 

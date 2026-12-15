@@ -395,3 +395,130 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
 		Ok(())
 	}
 }
+
+const BELL_SVG_DARK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#c9d1d9" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2a3.5 3.5 0 0 0-3.5 3.5v2.3c0 .7-.25 1.38-.7 1.9L3 10.6h10l-.8-.9a2.85 2.85 0 0 1-.7-1.9V5.5A3.5 3.5 0 0 0 8 2Z"/><path d="M6.4 12.6a1.75 1.75 0 0 0 3.2 0"/></svg>"##;
+const BELL_SVG_LIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#24292f" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2a3.5 3.5 0 0 0-3.5 3.5v2.3c0 .7-.25 1.38-.7 1.9L3 10.6h10l-.8-.9a2.85 2.85 0 0 1-.7-1.9V5.5A3.5 3.5 0 0 0 8 2Z"/><path d="M6.4 12.6a1.75 1.75 0 0 0 3.2 0"/></svg>"##;
+
+/// Renders the top-right notification bell icon (15x15).
+pub fn render_bell_icon(dark: bool) -> Div {
+	static DARK_BELL: OnceLock<Arc<Image>> = OnceLock::new();
+	static LIGHT_BELL: OnceLock<Arc<Image>> = OnceLock::new();
+	let image = if dark {
+		DARK_BELL.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Svg, BELL_SVG_DARK.to_vec()))).clone()
+	} else {
+		LIGHT_BELL.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Svg, BELL_SVG_LIGHT.to_vec()))).clone()
+	};
+	div()
+		.w(px(15.))
+		.h(px(15.))
+		.flex()
+		.items_center()
+		.justify_center()
+		.flex_shrink_0()
+		.child(img(image).w(px(15.)).h(px(15.)))
+}
+
+/// Applies the embedded `icon.ico` (Win32 resource ID 1) to all top-level windows
+/// belonging to the current process via `WM_SETICON` so both the Windows taskbar
+/// and window titlebar display GitManager's native icon instead of the default box.
+#[cfg(target_os = "windows")]
+pub fn apply_native_window_icon() {
+	use std::ffi::c_void;
+
+	const IMAGE_ICON: u32 = 1;
+	const LR_DEFAULTCOLOR: u32 = 0x0000_0000;
+	const LR_SHARED: u32 = 0x0000_8000;
+	const WM_SETICON: u32 = 0x0080;
+	const ICON_SMALL: usize = 0;
+	const ICON_BIG: usize = 1;
+
+	#[repr(C)]
+	struct EnumPayload {
+		pid: u32,
+		small_icon: *mut c_void,
+		big_icon: *mut c_void,
+	}
+
+	#[link(name = "kernel32")]
+	unsafe extern "system" {
+		fn GetModuleHandleW(module_name: *const u16) -> *mut c_void;
+		fn GetCurrentProcessId() -> u32;
+	}
+
+	#[link(name = "user32")]
+	unsafe extern "system" {
+		fn LoadImageW(
+			hinst: *mut c_void,
+			name: *const u16,
+			r#type: u32,
+			cx: i32,
+			cy: i32,
+			fu_load: u32,
+		) -> *mut c_void;
+		fn EnumWindows(
+			cb: unsafe extern "system" fn(*mut c_void, isize) -> i32,
+			lparam: isize,
+		) -> i32;
+		fn GetWindowThreadProcessId(hwnd: *mut c_void, process_id: *mut u32) -> u32;
+		fn SendMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+	}
+
+	unsafe extern "system" fn enum_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
+		let payload = unsafe { &*(lparam as *const EnumPayload) };
+		let mut win_pid: u32 = 0;
+		unsafe {
+			GetWindowThreadProcessId(hwnd, &mut win_pid);
+		}
+		if win_pid == payload.pid {
+			unsafe {
+				if !payload.small_icon.is_null() {
+					SendMessageW(hwnd, WM_SETICON, ICON_SMALL, payload.small_icon as isize);
+				}
+				if !payload.big_icon.is_null() {
+					SendMessageW(hwnd, WM_SETICON, ICON_BIG, payload.big_icon as isize);
+				}
+			}
+		}
+		1
+	}
+
+	unsafe {
+		let hinst = GetModuleHandleW(std::ptr::null());
+		if hinst.is_null() {
+			return;
+		}
+		let res_id = 1usize as *const u16;
+		let small_icon = LoadImageW(hinst, res_id, IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR | LR_SHARED);
+		let big_icon = LoadImageW(hinst, res_id, IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR | LR_SHARED);
+		if small_icon.is_null() && big_icon.is_null() {
+			return;
+		}
+		let payload = EnumPayload {
+			pid: GetCurrentProcessId(),
+			small_icon,
+			big_icon,
+		};
+		EnumWindows(enum_cb, (&payload as *const EnumPayload) as isize);
+	}
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn apply_native_window_icon() {}
+
+const BRAND_LOGO_PNG: &[u8] = include_bytes!("../../../src-tauri/icons/128x128.png");
+
+/// Renders the embedded GitManager brand logo at `size_px`.
+pub fn render_brand_logo(size_px: f32) -> Div {
+	static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
+	let image = LOGO
+		.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, BRAND_LOGO_PNG.to_vec())))
+		.clone();
+	div()
+		.w(px(size_px))
+		.h(px(size_px))
+		.flex()
+		.items_center()
+		.justify_center()
+		.flex_shrink_0()
+		.child(img(image).w(px(size_px)).h(px(size_px)))
+}

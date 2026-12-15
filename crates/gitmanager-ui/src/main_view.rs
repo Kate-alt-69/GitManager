@@ -3,6 +3,7 @@ use crate::repo_detail::RepoSettingsTab;
 use crate::activity_detail::{render_activity_detail, ActivityTab};
 use crate::icons::{render_nav_icon, NavIcon};
 use crate::mini::MiniSurface;
+use crate::setting_accounts_detail::render_setting_accounts_detail;
 use crate::setting_troubleshoot_detail::{render_setting_troubleshoot_detail, SettingsTab};
 use crate::mini_config::{MiniLaunchConfig, MiniSize, MiniSpawnLocation, MiniTarget, MiniTargetType};
 use crate::repo_cards::{CardLayout, ProviderFilter, SourceFilter};
@@ -77,7 +78,6 @@ pub(crate) fn element_key(value: &str) -> u64 {
 enum Page {
     Repositories,
     Activity,
-    Accounts,
     Settings,
     About,
 }
@@ -87,7 +87,6 @@ impl Page {
         match self {
             Self::Repositories => "Repositories",
             Self::Activity => "Activity",
-            Self::Accounts => "Accounts",
             Self::Settings => "Settings",
             Self::About => "About GitManager",
         }
@@ -97,7 +96,6 @@ impl Page {
         match self {
             Self::Repositories => "Your local repositories and working trees.",
             Self::Activity => "Git operations, notifications, and reversible history.",
-            Self::Accounts => "Saved provider identities and cached repository access.",
             Self::Settings => "Appearance and application behavior.",
             Self::About => "Build, framework, license, and project information.",
         }
@@ -189,12 +187,13 @@ pub fn focus_or_open_main(cx: &mut App) {
 }
 
 pub struct MainView {
-    workspace: Entity<WorkspaceStore>,
+    pub(crate) workspace: Entity<WorkspaceStore>,
     page: Page,
     notifications_open: bool,
     pub(crate) theme_dark: bool,
     setup_root: Option<PathBuf>,
     setup_step: u8,
+    setup_handoff_triggered: bool,
     setup_error: Option<String>,
     setup_include_hidden: bool,
     setup_index_dependencies: bool,
@@ -214,8 +213,31 @@ pub struct MainView {
     pub(crate) repo_exclude_pattern_input: Entity<InputState>,
     pub(crate) selected_activity_id: Option<String>,
     pub(crate) detail_actions_open: bool,
+    pub(crate) detail_more_open: bool,
+    pub(crate) detail_branch_picker_open: bool,
+    hovered_nav_page: Option<Page>,
+    pub(crate) nav_hover_gen: u64,
+    pub(crate) nav_active_gen: u64,
+    pub(crate) keyboard_nav_active: bool,
+    pub(crate) keyboard_focus_index: usize,
+    pub(crate) detail_transition_gen: u64,
     pub(crate) detail_ipc: Option<RepoIpcResponse>,
     pub(crate) detail_loading: bool,
+    pub(crate) repo_actions: Option<gitmanager_core::repo_actions::RepoActionsSnapshot>,
+    pub(crate) repo_actions_loading: bool,
+    pub(crate) repo_actions_busy: bool,
+    pub(crate) remote_desc_input: Entity<InputState>,
+    pub(crate) remote_branch_input: Entity<InputState>,
+    pub(crate) remote_visibility: String,
+    pub(crate) remote_allow_squash: bool,
+    pub(crate) remote_allow_merge: bool,
+    pub(crate) remote_allow_rebase: bool,
+    pub(crate) remote_delete_branch_on_merge: bool,
+    pub(crate) remote_has_issues: bool,
+    pub(crate) remote_has_wiki: bool,
+    pub(crate) remote_has_merge_requests: bool,
+    pub(crate) remote_settings_hydrated_for: Option<String>,
+    pub(crate) remote_settings_saving: bool,
     loaded_repo_path: Option<String>,
     pub(crate) browser_path: String,
     pub(crate) browser_entries: Vec<RepositoryFileEntry>,
@@ -227,6 +249,12 @@ pub struct MainView {
     pub(crate) activity_tab: ActivityTab,
     pub(crate) settings_tab: SettingsTab,
     pub(crate) troubleshoot_confirm_reset: bool,
+    pub(crate) accounts_env: gitmanager_core::provider_access::AccountsEnvironmentSnapshot,
+    pub(crate) accounts_busy: bool,
+    pub(crate) accounts_status: Option<String>,
+    pub(crate) accounts_dismissed_gh_prompt: bool,
+    pub(crate) accounts_probed: bool,
+    pub(crate) accounts_loaded: bool,
     pub(crate) repo_operation_status: Option<String>,
     pub(crate) selected_commit_details: Option<CommitDetails>,
     pub(crate) commit_detail_repo_path: Option<String>,
@@ -279,6 +307,8 @@ impl MainView {
         let commit_detail_text_state = cx.new(|cx| TextareaState::new(window, cx));
         let repository_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search or use owner:, commit:, pattern:, is:dirty…"));
         let repo_exclude_pattern_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. build/cache or src/generated"));
+        let remote_desc_input = cx.new(|cx| InputState::new(window, cx).placeholder("Repository description"));
+        let remote_branch_input = cx.new(|cx| InputState::new(window, cx).placeholder("Default branch (e.g. main)"));
         let filter_subscription = cx.subscribe_in(&repository_filter, window, |this, _, event: &InputEvent, _, cx| {
             match event {
                 InputEvent::Focus => {
@@ -301,6 +331,7 @@ impl MainView {
             theme_dark: workspace.read(cx).snapshot.as_ref().map(|snapshot| snapshot.preferences.theme_mode == "dark").unwrap_or(false),
             setup_root: None,
             setup_step: 0,
+            setup_handoff_triggered: false,
             setup_error: None,
             setup_include_hidden: false,
             setup_index_dependencies: true,
@@ -320,8 +351,31 @@ impl MainView {
             repo_exclude_pattern_input,
             selected_activity_id: None,
             detail_actions_open: false,
+            detail_more_open: false,
+            detail_branch_picker_open: false,
+            hovered_nav_page: None,
+            nav_hover_gen: 0,
+            nav_active_gen: 0,
+            keyboard_nav_active: false,
+            keyboard_focus_index: 0,
+            detail_transition_gen: 0,
             detail_ipc: None,
             detail_loading: false,
+            repo_actions: None,
+            repo_actions_loading: false,
+            repo_actions_busy: false,
+            remote_desc_input,
+            remote_branch_input,
+            remote_visibility: "private".to_string(),
+            remote_allow_squash: true,
+            remote_allow_merge: true,
+            remote_allow_rebase: true,
+            remote_delete_branch_on_merge: false,
+            remote_has_issues: true,
+            remote_has_wiki: true,
+            remote_has_merge_requests: true,
+            remote_settings_hydrated_for: None,
+            remote_settings_saving: false,
             loaded_repo_path: None,
             browser_path: String::new(),
             browser_entries: Vec::new(),
@@ -333,6 +387,12 @@ impl MainView {
             activity_tab: ActivityTab::Feed,
             settings_tab: SettingsTab::General,
             troubleshoot_confirm_reset: false,
+            accounts_env: gitmanager_core::provider_access::AccountsEnvironmentSnapshot::default(),
+            accounts_busy: false,
+            accounts_status: None,
+            accounts_dismissed_gh_prompt: false,
+            accounts_probed: false,
+            accounts_loaded: false,
             repo_operation_status: None,
             selected_commit_details: None,
             commit_detail_repo_path: None,
@@ -378,6 +438,7 @@ impl MainView {
             }
         })
         .detach();
+        view.refresh_accounts_environment(cx);
         view
     }
 
@@ -397,6 +458,8 @@ impl MainView {
 		self.page = Page::Repositories;
 		self.notifications_open = false;
 		self.detail_actions_open = false;
+		self.detail_more_open = false;
+		self.detail_branch_picker_open = false;
 		self.open_file_menu_path = None;
 		let selected_repo_id = self
 			.workspace
@@ -505,12 +568,72 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let selected = self.page == page;
+        let hovered = self.hovered_nav_page == Some(page);
         let dark = self.theme_dark;
         let accent: Hsla = if dark { rgb(0xf06d2f).into() } else { rgb(0xd9571d).into() };
+        let gray_bar: Hsla = if dark { rgb(0x6e7681).into() } else { rgb(0x8c959f).into() };
         let active_bg = cx.theme().muted;
         let hover_bg = cx.theme().muted;
         let dim = cx.theme().muted_foreground;
+        let focus_ring: Hsla = if dark { rgb(0x60a5fa).into() } else { rgb(0x0284c7).into() };
+        let nav_idx = match page {
+            Page::Repositories => 0usize,
+            Page::Activity => 1usize,
+            Page::Settings => 2usize,
+            Page::About => 3usize,
+        };
+        let is_kb_focused = self.keyboard_nav_active && self.keyboard_focus_index == nav_idx;
 
+        let mut indicator_slot = div()
+            .relative()
+            .w(px(3.))
+            .h(px(18.))
+            .rounded_full()
+            .overflow_hidden()
+            .flex_shrink_0();
+
+        if hovered && !selected {
+            // Individual gray indicator bar smoothly sliding in left-to-right on hover
+            indicator_slot = indicator_slot.child(
+                div()
+                    .w(px(3.))
+                    .h_full()
+                    .rounded_full()
+                    .bg(gray_bar)
+                    .with_animation(
+                        ("nav-hover-bar", self.nav_hover_gen.wrapping_add(nav_idx as u64 * 17)),
+                        Animation::new(Duration::from_millis(140)).with_easing(linear),
+                        |el, delta| {
+                            el.ml(px(-3.0 + 3.0 * delta)).opacity(0.25 + 0.75 * delta)
+                        },
+                    ),
+            );
+        } else if selected {
+            // Gray base rail + linear color-shifting accent overlay sliding from left to right
+            let (r0, g0, b0) = if dark { (110.0_f32, 118.0_f32, 129.0_f32) } else { (140.0_f32, 149.0_f32, 159.0_f32) };
+            let (r1, g1, b1) = if dark { (240.0_f32, 109.0_f32, 47.0_f32) } else { (217.0_f32, 87.0_f32, 29.0_f32) };
+            indicator_slot = indicator_slot
+                .child(div().absolute().inset_0().rounded_full().bg(gray_bar))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_full()
+                        .with_animation(
+                            ("nav-active-overlay", self.nav_active_gen.wrapping_add(nav_idx as u64 * 31)),
+                            Animation::new(Duration::from_millis(190)).with_easing(linear),
+                            move |el, delta| {
+                                let r = (r0 + (r1 - r0) * delta).round() as u32;
+                                let g = (g0 + (g1 - g0) * delta).round() as u32;
+                                let b = (b0 + (b1 - b0) * delta).round() as u32;
+                                let hex = (r << 16) | (g << 8) | b;
+                                el.bg(rgb(hex)).ml(px(-3.0 + 3.0 * delta))
+                            },
+                        ),
+                );
+        }
+
+        let _ = accent;
         let mut row = h_flex()
             .id(id)
             .cursor_pointer()
@@ -518,14 +641,31 @@ impl MainView {
             .items_center()
             .justify_between()
             .gap_2()
-            .px_2p5()
+            .pl_1p5()
+            .pr_2p5()
             .py(px(7.))
-            .rounded(px(4.))
-            .border_l_2()
-            .border_color(if selected { accent } else { transparent_black() })
+            .rounded(px(5.))
+            .border_1()
+            .border_color(if is_kb_focused { focus_ring } else { transparent_black() })
             .bg(if selected { active_bg } else { transparent_black() })
             .hover(move |s| s.bg(if selected { active_bg } else { hover_bg }))
+            .on_hover(cx.listener(move |this, is_hovered: &bool, _, cx| {
+                if *is_hovered {
+                    if this.hovered_nav_page != Some(page) {
+                        this.hovered_nav_page = Some(page);
+                        this.nav_hover_gen = this.nav_hover_gen.wrapping_add(1);
+                        cx.notify();
+                    }
+                } else if this.hovered_nav_page == Some(page) {
+                    this.hovered_nav_page = None;
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
+                this.keyboard_nav_active = false;
+                if this.page != page {
+                    this.nav_active_gen = this.nav_active_gen.wrapping_add(1);
+                }
                 this.page = page;
                 this.selected_repo_id = None;
                 this.commit_detail_oid = None;
@@ -536,7 +676,8 @@ impl MainView {
             .child(
                 h_flex()
                     .items_center()
-                    .gap_2p5()
+                    .gap_2()
+                    .child(indicator_slot)
                     .child(render_nav_icon(icon, selected, dark))
                     .child(
                         div()
@@ -624,6 +765,287 @@ impl MainView {
             });
         })
         .detach();
+    }
+
+    /// Switches the active local branch of a repository via gitmanager.server and refreshes state.
+    pub(crate) fn switch_repo_branch(
+        &mut self,
+        repo_name: String,
+        repo_path: String,
+        branch_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.repo_operation_status = Some(format!("Switching {repo_name} to {branch_name}…"));
+        cx.notify();
+
+        let path_for_bg = repo_path.clone();
+        let branch_for_bg = branch_name.clone();
+        let name_for_bg = repo_name.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let res = GitManagerServer::switch_branch(path_for_bg.clone(), branch_for_bg.clone());
+                    match &res {
+                        Ok(_) => {
+                            let _ = gitmanager_core::activity_log::record_activity(
+                                "branch",
+                                "completed",
+                                name_for_bg.clone(),
+                                Some(path_for_bg.clone()),
+                                format!("Switched branch to {branch_for_bg}"),
+                                format!("Checked out local branch {branch_for_bg} in {name_for_bg}"),
+                                None,
+                                None,
+                            );
+                        }
+                        Err(err) => {
+                            let _ = gitmanager_core::activity_log::record_activity(
+                                "branch",
+                                "failed",
+                                name_for_bg.clone(),
+                                Some(path_for_bg.clone()),
+                                format!("Branch switch failed ({branch_for_bg})"),
+                                err.clone(),
+                                None,
+                                None,
+                            );
+                        }
+                    }
+                    res
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(_) => {
+                        this.repo_operation_status = Some(format!("Switched {repo_name} to {branch_name}."));
+                        this.load_repository_detail_ipc(repo_path.clone(), cx);
+                        this.refresh(cx);
+                    }
+                    Err(error) => {
+                        this.repo_operation_status = Some(format!("Could not switch branch: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Captures a local archive snapshot for the repository via gitmanager.server.
+    pub(crate) fn capture_repo_archive(
+        &mut self,
+        repo_name: String,
+        repo_path: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.repo_operation_status = Some(format!("Capturing local archive for {repo_name}…"));
+        cx.notify();
+
+        let path_for_bg = repo_path.clone();
+        let name_for_bg = repo_name.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let res = crash_helper::service_capture_repository_archive(
+                        path_for_bg.clone(),
+                        "local".to_string(),
+                        None,
+                    );
+                    match &res {
+                        Ok(_) => {
+                            let _ = gitmanager_core::activity_log::record_activity(
+                                "archive",
+                                "completed",
+                                name_for_bg.clone(),
+                                Some(path_for_bg.clone()),
+                                format!("Captured local archive for {name_for_bg}"),
+                                "Saved local repository archive snapshot.".to_string(),
+                                None,
+                                None,
+                            );
+                        }
+                        Err(err) => {
+                            let _ = gitmanager_core::activity_log::record_activity(
+                                "archive",
+                                "failed",
+                                name_for_bg.clone(),
+                                Some(path_for_bg.clone()),
+                                format!("Archive capture failed for {name_for_bg}"),
+                                err.clone(),
+                                None,
+                                None,
+                            );
+                        }
+                    }
+                    res
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(_) => {
+                        this.repo_operation_status = Some(format!("Captured local archive for {repo_name}."));
+                        this.refresh(cx);
+                    }
+                    Err(error) => {
+                        this.repo_operation_status = Some(format!("Archive capture failed: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the dedicated VS Code-style Mini Commit Tool window for a repository.
+    pub(crate) fn open_commit_mini(
+        &mut self,
+        repo_name: String,
+        repo_path: String,
+        branch: String,
+        cx: &mut Context<Self>,
+    ) {
+        crate::commit_mini::open_commit_mini_window(repo_name, repo_path, branch, cx);
+    }
+
+    /// Probes Git identity, gh/glab CLIs, OS credential store, and saved access policies off the UI thread.
+    pub(crate) fn refresh_accounts_environment(&mut self, cx: &mut Context<Self>) {
+        self.accounts_probed = true;
+        self.accounts_busy = true;
+        cx.notify();
+
+        let indexed_hosts: Vec<String> = self
+            .workspace
+            .read(cx)
+            .snapshot
+            .as_ref()
+            .map(|snap| {
+                snap.repositories
+                    .repositories
+                    .iter()
+                    .flat_map(|r| r.remotes.iter().map(|rem| rem.host.clone()))
+                    .filter(|h| !h.trim().is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        cx.spawn(async move |this, cx| {
+            let env_snap = cx
+                .background_spawn(async move {
+                    gitmanager_core::provider_access::probe_accounts_environment(&indexed_hosts)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.accounts_env = env_snap;
+                this.accounts_busy = false;
+                this.accounts_loaded = true;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Installs an official provider CLI (gh / glab) via the OS package manager.
+    pub(crate) fn install_provider_cli(&mut self, tool: String, cx: &mut Context<Self>) {
+        self.accounts_busy = true;
+        self.accounts_status = Some(format!("Installing {tool} CLI via OS package manager…"));
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    gitmanager_core::provider_access::install_provider_cli(&tool)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.accounts_busy = false;
+                match result {
+                    Ok(msg) => {
+                        this.accounts_status = Some(msg);
+                        this.refresh_accounts_environment(cx);
+                    }
+                    Err(err) => {
+                        this.accounts_status = Some(format!("CLI installation failed: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the provider CLI's own interactive login flow (gh auth login / glab auth login).
+    pub(crate) fn launch_cli_login(&mut self, tool: String, cx: &mut Context<Self>) {
+        match gitmanager_core::provider_access::launch_cli_auth_login(&tool) {
+            Ok(msg) => self.accounts_status = Some(msg),
+            Err(err) => self.accounts_status = Some(err),
+        }
+        cx.notify();
+    }
+
+    /// Installs Freedesktop Secret Service (gnome-keyring + libsecret) on Linux when missing.
+    pub(crate) fn install_linux_keyring(&mut self, cx: &mut Context<Self>) {
+        self.accounts_busy = true;
+        self.accounts_status = Some("Installing Linux Secret Service (gnome-keyring + libsecret)…".to_string());
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    gitmanager_core::provider_access::install_linux_secret_service()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.accounts_busy = false;
+                match result {
+                    Ok(msg) => {
+                        this.accounts_status = Some(msg);
+                        this.refresh_accounts_environment(cx);
+                    }
+                    Err(err) => {
+                        this.accounts_status = Some(format!("Secret Service install failed: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Persists updated per-provider Access permission switches.
+    pub(crate) fn save_provider_access_policy(
+        &mut self,
+        policy: gitmanager_core::provider_access::ProviderAccessPolicy,
+        cx: &mut Context<Self>,
+    ) {
+        match gitmanager_core::provider_access::upsert_access_policy(policy) {
+            Ok(updated) => {
+                self.accounts_env.policies = updated;
+                self.accounts_status = Some("Saved provider access permissions.".to_string());
+            }
+            Err(err) => {
+                self.accounts_status = Some(format!("Could not save access policy: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Disconnects a token-based provider account and removes its encrypted token from the OS store.
+    pub(crate) fn disconnect_provider_account(
+        &mut self,
+        provider: String,
+        host: String,
+        cx: &mut Context<Self>,
+    ) {
+        match gitmanager_core::provider_access::remove_access_policy(&provider, &host) {
+            Ok(updated) => {
+                self.accounts_env.policies = updated;
+                self.accounts_status = Some(format!("Disconnected {provider} ({host}) and removed encrypted token."));
+            }
+            Err(err) => {
+                self.accounts_status = Some(format!("Could not disconnect account: {err}"));
+            }
+        }
+        cx.notify();
     }
 
     pub(crate) fn request_scan(&mut self, cx: &mut Context<Self>) {
@@ -714,7 +1136,8 @@ impl MainView {
                             ..Default::default()
                         };
                         cx.open_window(options, move |window, cx| {
-                            let view = cx.new(|cx| MiniSurface::new_properties(properties, properties_repo_path, window, cx));
+                            crate::icons::apply_native_window_icon();
+            let view = cx.new(|cx| MiniSurface::new_properties(properties, properties_repo_path, window, cx));
                             cx.new(|cx| Root::new(view, window, cx))
                         }).detach_and_log_err(cx);
                         this.repo_operation_status = None;
@@ -734,6 +1157,7 @@ impl MainView {
             ..Default::default()
         };
         cx.open_window(options, |window, cx| {
+            crate::icons::apply_native_window_icon();
             let view = cx.new(|cx| MiniSurface::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         })
@@ -741,6 +1165,14 @@ impl MainView {
     }
 
 	/// Opens the `--mini` Properties surface for a repository path in its own Mini window.
+	pub(crate) fn open_gitignore_mini(&self, repo_path: String, cx: &mut Context<Self>) {
+		crate::git_files_mini::launch_gitignore_mini(repo_path, cx);
+	}
+
+	pub(crate) fn open_submodules_mini(&self, repo_path: String, cx: &mut Context<Self>) {
+		crate::git_files_mini::launch_submodules_mini(repo_path, cx);
+	}
+
 	pub(crate) fn open_mini_for_repository(&self, repo_path: String, cx: &mut Context<Self>) {
 		let config = MiniLaunchConfig {
 			panel: "properties".to_string(),
@@ -787,9 +1219,17 @@ impl MainView {
 					.map(|repo| repo.path.clone())
 			});
 		self.selected_repo_id = Some(repo_id);
+		self.detail_transition_gen = self.detail_transition_gen.wrapping_add(1);
 		self.detail_tab = DetailTab::Overview;
 		self.detail_actions_open = false;
+		self.detail_more_open = false;
+		self.detail_branch_picker_open = false;
 		self.detail_ipc = None;
+		self.repo_actions = None;
+		self.repo_actions_loading = false;
+		self.repo_actions_busy = false;
+		self.remote_settings_hydrated_for = None;
+		self.remote_settings_saving = false;
 		self.browser_path.clear();
 		self.browser_entries.clear();
 		self.selected_file_paths.clear();
@@ -801,6 +1241,7 @@ impl MainView {
 		if let Some(path) = repo_path {
 			self.loaded_repo_path = Some(path.clone());
 			self.load_repository_detail_ipc(path.clone(), cx);
+			self.load_repository_actions(path.clone(), cx);
 			self.load_repository_files(path, String::new(), false, cx);
 		}
 	}
@@ -809,7 +1250,11 @@ impl MainView {
 	pub(crate) fn close_repository_detail(&mut self, cx: &mut Context<Self>) {
 		self.selected_repo_id = None;
 		self.detail_actions_open = false;
+		self.detail_more_open = false;
+		self.detail_branch_picker_open = false;
 		self.detail_ipc = None;
+		self.repo_actions = None;
+		self.remote_settings_hydrated_for = None;
 		self.repo_operation_status = None;
 		cx.notify();
 	}
@@ -836,6 +1281,263 @@ impl MainView {
 					}
 					Err(error) => {
 						this.repo_operation_status = Some(format!("Repo IPC query failed: {error}"));
+					}
+				}
+				cx.notify();
+			});
+		})
+		.detach();
+	}
+
+	/// Loads repository workflows (local YAML + `gh workflow list`) and recent runs (`gh run list`).
+	pub(crate) fn load_repository_actions(&mut self, repo_path: String, cx: &mut Context<Self>) {
+		self.repo_actions_loading = true;
+		cx.notify();
+		let expected = repo_path.clone();
+		cx.spawn(async move |this, cx| {
+			let snapshot = cx
+				.background_spawn(async move {
+					gitmanager_core::repo_actions::load_repo_actions(&repo_path)
+				})
+				.await;
+			let _ = this.update(cx, |this, cx| {
+				if this.loaded_repo_path.as_deref() != Some(expected.as_str()) {
+					return;
+				}
+				this.repo_actions_loading = false;
+				this.repo_actions = Some(snapshot);
+				cx.notify();
+			});
+		})
+		.detach();
+	}
+
+	/// Opens the centered Mini Action Runner window using full Mini CLI flags.
+	pub(crate) fn open_action_run_mini(
+		&mut self,
+		repo_path: String,
+		workflow_file: String,
+		default_branch: String,
+		cx: &mut Context<Self>,
+	) {
+		crate::action_run_mini::launch_action_run_mini(repo_path, workflow_file, default_branch, cx);
+	}
+
+	/// Re-runs an existing workflow run via `gh run rerun`.
+	pub(crate) fn rerun_repository_workflow(
+		&mut self,
+		repo_path: String,
+		run_id: u64,
+		failed_only: bool,
+		cx: &mut Context<Self>,
+	) {
+		if self.repo_actions_busy {
+			return;
+		}
+		self.repo_actions_busy = true;
+		self.repo_operation_status = Some(format!("Requesting re-run for workflow #{run_id}…"));
+		cx.notify();
+		let refresh_path = repo_path.clone();
+		cx.spawn(async move |this, cx| {
+			let result = cx
+				.background_spawn(async move {
+					gitmanager_core::repo_actions::rerun_workflow_run(&repo_path, run_id, failed_only)
+				})
+				.await;
+			let _ = this.update(cx, |this, cx| {
+				this.repo_actions_busy = false;
+				match result {
+					Ok(msg) => {
+						this.repo_operation_status = Some(msg);
+						this.load_repository_actions(refresh_path, cx);
+					}
+					Err(err) => {
+						this.repo_operation_status = Some(format!("Re-run failed: {err}"));
+					}
+				}
+				cx.notify();
+			});
+		})
+		.detach();
+	}
+
+	/// Hydrates the editable Remote Repository Settings controls from live `GitHubRepoSettings`.
+	pub(crate) fn sync_remote_settings_inputs(
+		&mut self,
+		gh: &gitmanager_core::repo_ipc::GitHubRepoSettings,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) {
+		let desc = gh.description.clone().unwrap_or_default();
+		let branch = gh.default_branch.clone();
+		self.remote_desc_input.update(cx, |state, cx| {
+			state.set_value(desc, window, cx);
+		});
+		self.remote_branch_input.update(cx, |state, cx| {
+			state.set_value(branch, window, cx);
+		});
+		self.remote_visibility = if gh.private || gh.visibility.eq_ignore_ascii_case("private") {
+			"private".to_string()
+		} else {
+			"public".to_string()
+		};
+		self.remote_allow_squash = gh.allow_squash_merge;
+		self.remote_allow_merge = gh.allow_merge_commit;
+		self.remote_allow_rebase = gh.allow_rebase_merge;
+		self.remote_delete_branch_on_merge = gh.delete_branch_on_merge;
+		self.remote_has_issues = gh.has_issues;
+		self.remote_has_wiki = gh.has_wiki;
+		self.remote_settings_hydrated_for = Some(gh.full_name.clone());
+	}
+
+	/// Saves edited remote GitHub repository settings via `gh api -X PATCH`.
+	pub(crate) fn save_remote_repository_settings(
+		&mut self,
+		repo_path: String,
+		full_name: String,
+		cx: &mut Context<Self>,
+	) {
+		if self.remote_settings_saving {
+			return;
+		}
+		let patch = gitmanager_core::repo_actions::RemoteRepoSettingsPatch {
+			description: Some(self.remote_desc_input.read(cx).value().to_string()),
+			default_branch: Some(self.remote_branch_input.read(cx).value().trim().to_string()),
+			visibility: Some(self.remote_visibility.clone()),
+			allow_squash_merge: Some(self.remote_allow_squash),
+			allow_merge_commit: Some(self.remote_allow_merge),
+			allow_rebase_merge: Some(self.remote_allow_rebase),
+			delete_branch_on_merge: Some(self.remote_delete_branch_on_merge),
+			has_issues: Some(self.remote_has_issues),
+			has_wiki: Some(self.remote_has_wiki),
+		};
+		self.remote_settings_saving = true;
+		self.repo_operation_status = Some(format!("Saving remote settings for {full_name} via gh CLI…"));
+		cx.notify();
+
+		let refresh_path = repo_path.clone();
+		cx.spawn(async move |this, cx| {
+			let result = cx
+				.background_spawn(async move {
+					gitmanager_core::repo_actions::update_github_repo_settings(&repo_path, &full_name, &patch)
+				})
+				.await;
+			let _ = this.update(cx, |this, cx| {
+				this.remote_settings_saving = false;
+				match result {
+					Ok(msg) => {
+						this.repo_operation_status = Some(msg);
+						this.remote_settings_hydrated_for = None;
+						this.load_repository_detail_ipc(refresh_path, cx);
+						this.workspace.update(cx, |store, cx| store.refresh(cx));
+					}
+					Err(err) => {
+						this.repo_operation_status = Some(format!("Remote settings update failed: {err}"));
+					}
+				}
+				cx.notify();
+			});
+		})
+		.detach();
+	}
+
+	/// Navigates directly to Settings → Accounts and refreshes provider detection if needed.
+	pub(crate) fn open_settings_accounts(&mut self, cx: &mut Context<Self>) {
+		self.selected_repo_id = None;
+		self.page = Page::Settings;
+		self.settings_tab = SettingsTab::Accounts;
+		if !self.accounts_probed {
+			self.refresh_accounts_environment(cx);
+		}
+		cx.notify();
+	}
+
+	/// Saves edited remote GitLab repository settings via `glab api -X PUT`.
+	pub(crate) fn save_gitlab_repository_settings(
+		&mut self,
+		repo_path: String,
+		project_path: String,
+		cx: &mut Context<Self>,
+	) {
+		if self.remote_settings_saving {
+			return;
+		}
+		let patch = gitmanager_core::repo_actions::GitLabRepoSettingsPatch {
+			description: Some(self.remote_desc_input.read(cx).value().to_string()),
+			default_branch: Some(self.remote_branch_input.read(cx).value().trim().to_string()),
+			visibility: Some(self.remote_visibility.clone()),
+			issues_enabled: Some(self.remote_has_issues),
+			merge_requests_enabled: Some(self.remote_has_merge_requests),
+			wiki_enabled: Some(self.remote_has_wiki),
+			remove_source_branch_after_merge: Some(self.remote_delete_branch_on_merge),
+			squash_option: Some(if self.remote_allow_squash {
+				"default_on".to_string()
+			} else {
+				"default_off".to_string()
+			}),
+		};
+		self.remote_settings_saving = true;
+		self.repo_operation_status = Some(format!("Saving GitLab settings for {project_path}…"));
+		cx.notify();
+		cx.spawn(async move |this, cx| {
+			let result = cx
+				.background_spawn(async move {
+					gitmanager_core::repo_actions::update_gitlab_repo_settings(&repo_path, &project_path, &patch)
+				})
+				.await;
+			let _ = this.update(cx, |this, cx| {
+				this.remote_settings_saving = false;
+				match result {
+					Ok(msg) => {
+						this.repo_operation_status = Some(msg);
+						this.workspace.update(cx, |store, cx| store.refresh(cx));
+					}
+					Err(err) => {
+						this.repo_operation_status = Some(format!("GitLab settings update failed: {err}"));
+					}
+				}
+				cx.notify();
+			});
+		})
+		.detach();
+	}
+
+	/// Saves edited remote GitBucket repository settings using the encrypted OS token.
+	pub(crate) fn save_gitbucket_repository_settings(
+		&mut self,
+		repo_path: String,
+		host: String,
+		full_name: String,
+		cx: &mut Context<Self>,
+	) {
+		if self.remote_settings_saving {
+			return;
+		}
+		let patch = gitmanager_core::repo_actions::GitBucketRepoSettingsPatch {
+			description: Some(self.remote_desc_input.read(cx).value().to_string()),
+			default_branch: Some(self.remote_branch_input.read(cx).value().trim().to_string()),
+			private: Some(self.remote_visibility == "private"),
+			has_issues: Some(self.remote_has_issues),
+			has_wiki: Some(self.remote_has_wiki),
+		};
+		self.remote_settings_saving = true;
+		self.repo_operation_status = Some(format!("Saving GitBucket settings for {full_name}…"));
+		cx.notify();
+		cx.spawn(async move |this, cx| {
+			let result = cx
+				.background_spawn(async move {
+					gitmanager_core::repo_actions::update_gitbucket_repo_settings(&repo_path, &host, &full_name, &patch)
+				})
+				.await;
+			let _ = this.update(cx, |this, cx| {
+				this.remote_settings_saving = false;
+				match result {
+					Ok(msg) => {
+						this.repo_operation_status = Some(msg);
+						this.workspace.update(cx, |store, cx| store.refresh(cx));
+					}
+					Err(err) => {
+						this.repo_operation_status = Some(format!("GitBucket settings update failed: {err}"));
 					}
 				}
 				cx.notify();
@@ -1014,29 +1716,53 @@ impl MainView {
 
 
 
-	/// Compact Alerts button that toggles the floating Alerts popover without adding a top bar row.
+	/// Compact Notification Bell icon button that toggles the floating Notifications popover.
 	pub(crate) fn render_alerts_button(
 		&self,
 		store: &WorkspaceStore,
 		cx: &mut Context<Self>,
-	) -> Button {
+	) -> Stateful<Div> {
 		let unread_count = store
 			.snapshot
 			.as_ref()
 			.map(|snapshot| snapshot.notifications.iter().filter(|item| !item.read).count())
 			.unwrap_or(0);
-		Button::new("main-notifications")
-			.label(if unread_count > 0 {
-				format!("Alerts · {unread_count}")
-			} else {
-				"Alerts".to_string()
-			})
+		let dark = self.theme_dark;
+		let border_color = cx.theme().border;
+		let hover_bg = cx.theme().muted;
+		let accent: Hsla = if dark { rgb(0xf06d2f).into() } else { rgb(0xd9571d).into() };
+		let mut btn = h_flex()
+			.id("main-notifications")
+			.cursor_pointer()
+			.items_center()
+			.justify_center()
+			.gap_1p5()
+			.h(px(30.))
+			.px_2p5()
+			.rounded(px(5.))
+			.border_1()
+			.border_color(if self.notifications_open { accent } else { border_color })
+			.bg(if self.notifications_open { hover_bg } else { cx.theme().secondary })
+			.hover(move |s| s.bg(hover_bg))
 			.on_click(cx.listener(|this, _, _, cx| {
 				this.notifications_open = !this.notifications_open;
 				this.detail_actions_open = false;
+				this.detail_more_open = false;
+				this.detail_branch_picker_open = false;
 				this.open_file_menu_path = None;
 				cx.notify();
 			}))
+			.child(crate::icons::render_bell_icon(dark));
+		if unread_count > 0 {
+			btn = btn.child(
+				h_flex()
+					.items_center()
+					.gap_1()
+					.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(accent))
+					.child(div().text_xs().font_semibold().text_color(accent).child(unread_count.to_string())),
+			);
+		}
+		btn
 	}
 
     fn render_heading(&self) -> Div {
@@ -1073,7 +1799,7 @@ impl MainView {
         div()
     }
 
-    fn render_repositories(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
+    fn render_repositories(&mut self, store: &WorkspaceStore, window: &mut Window, cx: &mut Context<Self>) -> Div {
         if self.commit_detail_oid.is_some() {
             return crate::commit_viewer_detail::render_commit_viewer_detail(self, store, cx);
         }
@@ -1090,7 +1816,7 @@ impl MainView {
                         .cloned()
                 })
             {
-                return crate::repo_detail::render_repository_detail_view(self, &repo, store, cx);
+                return crate::repo_detail::render_repository_detail_view(self, &repo, store, window, cx);
             }
         }
         crate::repo_cards::render_repository_cards_view(self, store, cx)
@@ -1100,6 +1826,7 @@ impl MainView {
         render_activity_detail(self, store, cx)
     }
 
+    #[allow(dead_code)]
     fn render_accounts(&self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
         let Some(snapshot) = &store.snapshot else {
             return div().v_flex().gap_4().child(self.render_heading()).child(self.render_status(store, cx));
@@ -1139,6 +1866,7 @@ impl MainView {
     }
 
 
+    #[allow(dead_code)]
     fn pick_setup_root(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -1164,6 +1892,7 @@ impl MainView {
         }).detach();
     }
 
+    #[allow(dead_code)]
     fn finish_first_run(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) {
         let Some(root) = self.setup_root.clone() else {
             self.setup_error = Some("Choose your repository folder before continuing.".to_string());
@@ -1209,6 +1938,7 @@ impl MainView {
         }, cx);
     }
 
+    #[allow(dead_code)]
     fn render_first_run_setup(&mut self, store: &WorkspaceStore, cx: &mut Context<Self>) -> Div {
         let selected_root = self.setup_root.as_ref()
             .map(|path| path.to_string_lossy().to_string())
@@ -1333,6 +2063,7 @@ impl MainView {
 
         for (idx, (tab, label)) in [
             (SettingsTab::General, "General"),
+            (SettingsTab::Accounts, "Accounts"),
             (SettingsTab::Troubleshoot, "Troubleshoot"),
         ]
         .into_iter()
@@ -1353,6 +2084,9 @@ impl MainView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_tab = tab;
                     this.troubleshoot_confirm_reset = false;
+                    if tab == SettingsTab::Accounts && !this.accounts_probed {
+                        this.refresh_accounts_environment(cx);
+                    }
                     cx.notify();
                 }))
                 .child(label);
@@ -1364,6 +2098,7 @@ impl MainView {
 
         let body = match active_tab {
             SettingsTab::General => self.render_settings_general(store, cx),
+            SettingsTab::Accounts => render_setting_accounts_detail(self, store, cx),
             SettingsTab::Troubleshoot => render_setting_troubleshoot_detail(self, store, cx),
         };
 
@@ -1520,10 +2255,17 @@ impl MainView {
 }
 
 impl Render for MainView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.workspace.read(cx).clone();
         if store.snapshot.as_ref().is_some_and(|snapshot| !snapshot.preferences.first_run_complete) {
-            return self.render_first_run_setup(&store, cx);
+            if !self.setup_handoff_triggered {
+                self.setup_handoff_triggered = true;
+                cx.defer_in(window, |_this, window, cx| {
+                    crate::setup_mini::open_setup_mini_window(cx);
+                    window.remove_window();
+                });
+            }
+            return h_flex().id("gitmanager-root-handoff").size_full().bg(cx.theme().background);
         }
         let rail_bg = cx.theme().colors.group_box;
         let canvas_bg = cx.theme().background;
@@ -1589,14 +2331,6 @@ impl Render for MainView {
                 if active_tasks > 0 { Some(active_tasks.to_string()) } else { None },
                 cx,
             ))
-            .child(self.nav_button(
-                "nav-accounts",
-                "Accounts",
-                NavIcon::Accounts,
-                Page::Accounts,
-                None,
-                cx,
-            ))
             .child(div().flex_1())
             .child(div().w_full().border_t_1().border_color(chrome_border).my_1())
             .child(self.nav_button(
@@ -1617,9 +2351,8 @@ impl Render for MainView {
             ));
 
         let content = match self.page {
-            Page::Repositories => self.render_repositories(&store, cx),
+            Page::Repositories => self.render_repositories(&store, window, cx),
             Page::Activity => self.render_activity(&store, cx),
-            Page::Accounts => self.render_accounts(&store, cx),
             Page::Settings => self.render_settings(&store, cx),
             Page::About => self.render_about(cx),
         };
@@ -1693,9 +2426,11 @@ impl Render for MainView {
             .child(status_bar);
 
         if self.notifications_open {
+            let hover_bg = cx.theme().muted;
             let mut notification_panel = v_flex()
-                .w(px(360.))
-                .max_h(px(420.))
+                .occlude()
+                .w(px(380.))
+                .max_h(px(440.))
                 .overflow_y_scrollbar()
                 .gap_2()
                 .p_3()
@@ -1713,39 +2448,82 @@ impl Render for MainView {
                         .border_b_1()
                         .border_color(chrome_border)
                         .child(div().text_xs().font_semibold().child(if unread_count > 0 {
-                            format!("Alerts ({unread_count} unread)")
+                            format!("Notifications ({unread_count} unread)")
                         } else {
-                            "Alerts".to_string()
+                            "Notifications".to_string()
                         }))
                         .child(
-                            Button::new("main-alerts-close")
-                                .label("Close")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.notifications_open = false;
-                                    cx.notify();
-                                })),
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    Button::new("main-alerts-open-mini")
+                                        .label("Open Mini")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.notifications_open = false;
+                                            this.open_mini(cx);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("main-alerts-close")
+                                        .label("Close")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.notifications_open = false;
+                                            cx.notify();
+                                        })),
+                                ),
                         ),
                 );
             if let Some(snapshot) = &store.snapshot {
-                for notification in snapshot.notifications.iter().take(6) {
+                for notification in snapshot.notifications.iter().take(8) {
                     let id = notification.id.clone();
+                    let open_id = id.clone();
                     let dismiss_id = id.clone();
+                    let key = element_key(&id);
                     notification_panel = notification_panel.child(
                         v_flex()
+                            .id(("main-notification-card", key))
+                            .cursor_pointer()
                             .gap_1()
                             .p_2()
+                            .rounded(px(4.))
                             .border_b_1()
                             .border_color(chrome_border)
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(cx.listener({
+                                let notif_repo = notification.repository_path.clone();
+                                move |this, _, _, cx| {
+                                    this.notifications_open = false;
+                                    crate::action_notif_mini::launch_action_notif_mini(
+                                        notif_repo.clone(),
+                                        open_id.clone(),
+                                        cx,
+                                    );
+                                    cx.notify();
+                                }
+                            }))
                             .child(div().text_xs().font_semibold().child(notification.title.clone()))
                             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(notification.body.clone()))
                             .child(
                                 h_flex()
                                     .justify_end()
                                     .gap_1p5()
-                                    .child(Button::new(("main-notification-read", element_key(&id)))
-                                        .label("Read")
-                                        .on_click(cx.listener(move |this, _, _, cx| this.mark_notification_read(id.clone(), cx))))
-                                    .child(Button::new(("main-notification-dismiss", element_key(&dismiss_id)))
+                                    .child(Button::new(("main-notification-mini", key))
+                                        .label("Review")
+                                        .on_click(cx.listener({
+                                            let notif_repo = notification.repository_path.clone();
+                                            move |this, _, _, cx| {
+                                                this.notifications_open = false;
+                                                crate::action_notif_mini::launch_action_notif_mini(
+                                                    notif_repo.clone(),
+                                                    id.clone(),
+                                                    cx,
+                                                );
+                                                cx.notify();
+                                            }
+                                        })))
+                                    .child(Button::new(("main-notification-dismiss", key))
                                         .label("Dismiss")
                                         .on_click(cx.listener(move |this, _, _, cx| this.dismiss_notification(dismiss_id.clone(), cx)))),
                             ),
@@ -1753,7 +2531,7 @@ impl Render for MainView {
                 }
                 if snapshot.notifications.is_empty() {
                     notification_panel = notification_panel.child(
-                        div().py_2().text_xs().text_color(cx.theme().muted_foreground).child("No unread alerts."),
+                        div().py_2().text_xs().text_color(cx.theme().muted_foreground).child("No unread notifications."),
                     );
                 }
             } else {
@@ -1762,22 +2540,93 @@ impl Render for MainView {
                 );
             }
             right_pane = right_pane.child(
-                deferred(
-                    div()
-                        .absolute()
-                        .top(px(52.))
-                        .right(px(20.))
-                        .child(notification_panel),
-                )
-                .with_priority(50),
+                div()
+                    .absolute()
+                    .top(px(52.))
+                    .right(px(20.))
+                    .child(deferred(notification_panel).with_priority(50)),
             );
         }
 
+        let total_kb_slots = 4usize + repo_count.unwrap_or(0).min(24);
         h_flex()
+            .id("gitmanager-root-shell")
             .size_full()
             .items_stretch()
             .bg(canvas_bg)
             .text_color(cx.theme().foreground)
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.keyboard_nav_active {
+                    this.keyboard_nav_active = false;
+                    cx.notify();
+                }
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                let key = event.keystroke.key.as_str();
+                if key == "tab" {
+                    let count = total_kb_slots.max(4);
+                    if !this.keyboard_nav_active {
+                        this.keyboard_nav_active = true;
+                        this.keyboard_focus_index = 0;
+                    } else if event.keystroke.modifiers.shift {
+                        this.keyboard_focus_index = if this.keyboard_focus_index == 0 {
+                            count - 1
+                        } else {
+                            this.keyboard_focus_index - 1
+                        };
+                    } else {
+                        this.keyboard_focus_index = (this.keyboard_focus_index + 1) % count;
+                    }
+                    cx.notify();
+                } else if key == "escape" {
+                    if this.keyboard_nav_active || this.notifications_open || this.detail_actions_open || this.detail_more_open {
+                        this.keyboard_nav_active = false;
+                        this.notifications_open = false;
+                        this.detail_actions_open = false;
+                        this.detail_more_open = false;
+                        this.detail_branch_picker_open = false;
+                        cx.notify();
+                    }
+                } else if (key == "enter" || key == "space") && this.keyboard_nav_active {
+                    match this.keyboard_focus_index {
+                        0 => {
+                            this.page = Page::Repositories;
+                            this.selected_repo_id = None;
+                            this.nav_active_gen = this.nav_active_gen.wrapping_add(1);
+                        }
+                        1 => {
+                            this.page = Page::Activity;
+                            this.nav_active_gen = this.nav_active_gen.wrapping_add(1);
+                        }
+                        2 => {
+                            this.page = Page::Settings;
+                            this.nav_active_gen = this.nav_active_gen.wrapping_add(1);
+                        }
+                        3 => {
+                            this.page = Page::About;
+                            this.nav_active_gen = this.nav_active_gen.wrapping_add(1);
+                        }
+                        card_slot => {
+                            let idx = card_slot - 4;
+                            let target = this
+                                .workspace
+                                .read(cx)
+                                .snapshot
+                                .as_ref()
+                                .and_then(|s| s.repositories.repositories.get(idx))
+                                .map(|r| (r.id.clone(), r.path.clone()));
+                            if let Some((repo_id, repo_path)) = target {
+                                this.page = Page::Repositories;
+                                this.selected_repo_id = Some(repo_id);
+                                this.detail_transition_gen = this.detail_transition_gen.wrapping_add(1);
+                                this.load_repository_detail_ipc(repo_path.clone(), cx);
+                                this.load_repository_actions(repo_path, cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                }
+            }))
             .child(navigation)
             .child(right_pane)
     }

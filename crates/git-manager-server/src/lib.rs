@@ -14,12 +14,14 @@ pub mod archive {
 	pub use gitmanager_archive::*;
 }
 
+pub mod core_driver;
 pub mod process_utils;
 pub mod service_registration;
 pub mod archive_watcher;
 pub mod background_service;
 pub mod pull_request_monitor;
 pub mod watcher_service;
+pub mod workspace_watcher;
 pub mod windows_scm;
 
 /// Attempts to run under the Windows Service Control Manager when launched by

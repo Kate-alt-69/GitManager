@@ -79,7 +79,7 @@ fn build_windows_resources(icon: &[u8], manifest: &[u8]) -> Result<Vec<u8>, Stri
         group_icon.extend_from_slice(&resource_id.to_le_bytes());
     }
 
-    append_resource(&mut output, 14, 101, &group_icon, 0x0409);
+    append_resource(&mut output, 14, 1, &group_icon, 0x0409);
     append_resource(&mut output, 24, 1, manifest, 0x0409);
     Ok(output)
 }

@@ -13,6 +13,7 @@ pub enum MiniTargetType {
     Folder,
     Commit(String),
     PullRequest(String),
+    Action(String),
     Other { kind: String, value: String },
 }
 
@@ -93,8 +94,8 @@ impl MiniLaunchConfig {
 
         let panel = panel.ok_or_else(|| "Mini launch requires --panel=<panel-name>".to_string())?;
         let target = target.ok_or_else(|| "Mini launch requires --target=path:<path> or --target=repo:<owner/name>".to_string())?;
-        if panel != "properties" && panel != "file" && panel != "commit-viewer-mini" && panel != "commit" {
-            return Err(format!("Mini panel '{panel}' is not registered yet. Available panels: properties, file, commit-viewer-mini."));
+        if panel != "properties" && panel != "file" && panel != "commit-viewer-mini" && panel != "commit" && panel != "commit-tool" && panel != "account-token" && panel != "action-run" && panel != "git-gitignore-setting" && panel != "git-submodules-setting" && panel != "action-notif" {
+            return Err(format!("Mini panel '{panel}' is not registered yet. Available panels: properties, file, commit-viewer-mini, commit-tool, account-token, action-run, git-gitignore-setting, git-submodules-setting, action-notif."));
         }
         if let Some(info_name) = &info {
             if info_name != "properties.open" {
@@ -103,6 +104,18 @@ impl MiniLaunchConfig {
         }
         if panel == "file" && !saw_fixed_size && !saw_set_size {
             size = MiniSize::Resizable { width: 780, height: 580 };
+        } else if panel == "account-token" && !saw_fixed_size && !saw_set_size {
+            size = MiniSize::Fixed { width: 480, height: 410 };
+        } else if panel == "git-gitignore-setting" && !saw_fixed_size && !saw_set_size {
+            size = MiniSize::Resizable { width: 560, height: 520 };
+        } else if panel == "git-submodules-setting" && !saw_fixed_size && !saw_set_size {
+            size = MiniSize::Resizable { width: 600, height: 520 };
+        } else if panel == "action-notif" && !saw_fixed_size && !saw_set_size {
+            size = MiniSize::Resizable { width: 540, height: 430 };
+        } else if panel == "action-run" && !saw_fixed_size && !saw_set_size {
+            size = MiniSize::Resizable { width: 560, height: 540 };
+        } else if panel == "commit-tool" && !saw_fixed_size && !saw_set_size {
+            size = MiniSize::Resizable { width: 860, height: 560 };
         } else if (panel == "commit-viewer-mini" || panel == "commit") && !saw_fixed_size && !saw_set_size {
             size = MiniSize::Resizable { width: 560, height: 440 };
         }
@@ -172,6 +185,12 @@ fn parse_target_type(value: &str) -> Result<MiniTargetType, String> {
                 return Err("--target-type=pr:<number> requires a numeric pull-request number.".into());
             }
             Ok(MiniTargetType::PullRequest(number.to_string()))
+        }
+        "action" | "workflow" => {
+            if raw_value.is_empty() {
+                return Err("--target-type=action:<workflow-file> requires a workflow file name (e.g. ci.yml).".into());
+            }
+            Ok(MiniTargetType::Action(raw_value.to_string()))
         }
         "" => Err("--target-type cannot be empty.".into()),
         _ => Ok(MiniTargetType::Other { kind, value: raw_value.to_string() }),

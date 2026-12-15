@@ -1,3 +1,4 @@
+use crate::syntax::{highlight_code_line, is_markdown_path, render_markdown_document};
 use crate::commit_viewer_detail::format_commit_details_text;
 use crate::icons::{display_path, render_file_icon, render_ring_spinner};
 use crate::main_view::{focus_or_open_main, focus_or_open_main_for_commit};
@@ -54,6 +55,7 @@ struct MiniFileEditor {
 	branch: Option<String>,
 	content: String,
 	editing: bool,
+	markdown_preview: bool,
 	editor_state: Entity<TextareaState>,
 	commit_message_input: Entity<InputState>,
 	save_dialog_open: bool,
@@ -527,6 +529,7 @@ impl MiniSurface {
                 branch: branch.clone(),
                 content: String::new(),
                 editing: start_editing && source == "local",
+                markdown_preview: is_markdown_path(&relative_path),
                 editor_state,
                 commit_message_input,
                 save_dialog_open: false,
@@ -782,6 +785,7 @@ impl MiniSurface {
                         ..Default::default()
                     };
                     cx.open_window(options, |window, cx| {
+                        crate::icons::apply_native_window_icon();
                         let view = cx.new(|cx| MiniSurface::new_properties(properties, repo_path, window, cx));
                         cx.new(|cx| Root::new(view, window, cx))
                     })
@@ -817,6 +821,8 @@ impl MiniSurface {
 			.to_string();
 		let is_local = editor.source == "local";
 		let editing = editor.editing;
+		let markdown_preview = editor.markdown_preview;
+		let is_md = is_markdown_path(&editor.relative_path);
 		let loading = editor.loading;
 		let saving = editor.saving;
 		let save_dialog_open = editor.save_dialog_open;
@@ -854,13 +860,25 @@ impl MiniSurface {
                             .text_xs()
                             .truncate()
                             .text_color(dim_color)
-                            .child(rel_path),
+                            .child(rel_path.clone()),
                     ),
             );
 
         let mut controls = h_flex().items_center().gap_1p5();
         if let Some(msg) = status {
             controls = controls.child(div().text_xs().text_color(dim_color).mr_1().child(msg));
+        }
+        if is_md && !editing {
+            controls = controls.child(
+                Button::new("mini-file-md-toggle")
+                    .label(if markdown_preview { "Source" } else { "Preview" })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(ed) = this.file_editor.as_mut() {
+                            ed.markdown_preview = !ed.markdown_preview;
+                        }
+                        cx.notify();
+                    })),
+            );
         }
         if is_local {
             controls = controls.child(
@@ -926,6 +944,24 @@ impl MiniSurface {
                 .bg(surface_bg)
                 .child(Textarea::new(&editor_state).h_full().w_full())
                 .into_any_element()
+        } else if is_md && markdown_preview {
+            let rendered_md = render_markdown_document(
+                &content_snapshot,
+                dark,
+                border_color,
+                surface_bg,
+                header_bg,
+                dim_color,
+                cx.theme().foreground,
+            );
+            div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .bg(surface_bg)
+                .child(rendered_md)
+                .into_any_element()
         } else {
             let mut lines_col = v_flex()
                 .w_full()
@@ -951,7 +987,7 @@ impl MiniSurface {
                                 .flex_1()
                                 .min_w_0()
                                 .text_color(cx.theme().foreground)
-                                .child(if line.is_empty() { " ".to_string() } else { line.to_string() }),
+                                .child(highlight_code_line(line, &rel_path, dark)),
                         ),
                 );
             }

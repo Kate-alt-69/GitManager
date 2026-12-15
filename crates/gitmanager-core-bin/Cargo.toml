@@ -1,0 +1,21 @@
+[package]
+name = "gitmanager-core-bin"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Standalone GitManager operational engine binary (core.exe) driving both gitm CLI and gitmanager.server"
+
+[[bin]]
+name = "core"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
+walkdir = "2"
+url = "2"
+git2 = { version = "0.20.4", default-features = false, features = ["https", "ssh"] }
+unicode-width = "0.2"
+gitmanager-archive = { path = "../archive-core" }
+gitmanager-core = { path = "../gitmanager-core", features = ["scan-engine"] }
+crossterm = "0.28"

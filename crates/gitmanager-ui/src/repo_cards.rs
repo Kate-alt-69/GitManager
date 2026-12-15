@@ -20,6 +20,7 @@ use gitmanager_core::models::{CommitNode, GitRepositoryInfo};
 use gpui_kit::component::{
 	button::Button, h_flex, input::Input, v_flex, ActiveTheme as _, StyledExt as _,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
 	ease_out_quint, Animation, AnimationExt as _, InteractiveElement as _, ParentElement as _,
 	SharedString, StatefulInteractiveElement as _, Styled as _, *,
@@ -394,6 +395,247 @@ pub fn render_repository_cards_view(
 	let dim_color = cx.theme().muted_foreground;
 	let accent_color: Hsla = if dark { rgb(0xf06d2f).into() } else { rgb(0xd9571d).into() };
 
+	let mut search_anchor = div()
+		.relative()
+		.w(px(360.))
+		.child(Input::new(&view.repository_filter));
+
+	// Floating animated sliding Search Presets dropdown (overlays cards cleanly without pushing layout)
+	if presets_open {
+		let mut live_owners: Vec<String> = Vec::new();
+		let mut live_branches: Vec<String> = Vec::new();
+		if let Some(snap) = &store.snapshot {
+			for repo in &snap.repositories.repositories {
+				let owner = display_owner(repo);
+				if !owner.is_empty() && !live_owners.iter().any(|o| o.eq_ignore_ascii_case(&owner)) && live_owners.len() < 4 {
+					live_owners.push(owner);
+				}
+				let br = repo.current_branch.trim().to_string();
+				if !br.is_empty() && !live_branches.iter().any(|b| b == &br) && live_branches.len() < 4 {
+					live_branches.push(br);
+				}
+			}
+		}
+
+		let operator_presets: [(&str, &str, &str); 6] = [
+			("owner:", "owner:<name>", "Filter by repository owner"),
+			("commit:", "commit:<8sha|msg>", "Match commit SHA or message"),
+			("pattern:", "pattern:<regex>", "Glob / regex path or name"),
+			("branch:", "branch:<name>", "Match active or default branch"),
+			("is:dirty", "is:dirty", "Only repos with uncommitted edits"),
+			("is:clean", "is:clean", "Only clean working trees"),
+		];
+
+		let header = h_flex()
+			.w_full()
+			.items_center()
+			.justify_between()
+			.px_3()
+			.py_1p5()
+			.border_b_1()
+			.border_color(border_color)
+			.bg(subtle_bg)
+			.child(
+				div()
+					.text_xs()
+					.font_semibold()
+					.text_color(dim_color)
+					.child("Search Presets & Operators"),
+			)
+			.child(
+				div()
+					.id("search-preset-close-x")
+					.cursor_pointer()
+					.px_1p5()
+					.rounded(px(3.))
+					.text_xs()
+					.text_color(dim_color)
+					.hover(move |s| s.bg(surface_bg).text_color(accent_color))
+					.on_click(cx.listener(|this, _, _, cx| {
+						this.search_presets_open = false;
+						cx.notify();
+					}))
+					.child("×"),
+			);
+
+		let mut panel = v_flex()
+			.w(px(460.))
+			.bg(surface_bg)
+			.border_1()
+			.border_color(border_color)
+			.rounded(px(6.))
+			.shadow_lg()
+			.occlude()
+			.child(header);
+
+		// Live indexed quick-fill row (real owners & branches from workspace)
+		if !live_owners.is_empty() || !live_branches.is_empty() {
+			let mut quick_row = h_flex()
+				.w_full()
+				.flex_wrap()
+				.items_center()
+				.gap_1()
+				.px_3()
+				.py_2()
+				.border_b_1()
+				.border_color(border_color);
+			for (idx, owner) in live_owners.into_iter().enumerate() {
+				let token = format!("owner:{owner}");
+				let label = token.clone();
+				quick_row = quick_row.child(
+					div()
+						.id(("search-live-owner", idx as u64))
+						.cursor_pointer()
+						.px_1p5()
+						.py_0p5()
+						.rounded(px(3.))
+						.border_1()
+						.border_color(border_color)
+						.bg(subtle_bg)
+						.text_xs()
+						.text_color(cx.theme().foreground)
+						.hover(move |s| s.border_color(accent_color))
+						.on_click(cx.listener(move |this, _, window, cx| {
+							this.insert_search_token(&token, window, cx);
+						}))
+						.child(label),
+				);
+			}
+			for (idx, br) in live_branches.into_iter().enumerate() {
+				let token = format!("branch:{br}");
+				let label = token.clone();
+				quick_row = quick_row.child(
+					div()
+						.id(("search-live-branch", idx as u64))
+						.cursor_pointer()
+						.px_1p5()
+						.py_0p5()
+						.rounded(px(3.))
+						.border_1()
+						.border_color(border_color)
+						.bg(subtle_bg)
+						.text_xs()
+						.text_color(dim_color)
+						.hover(move |s| s.border_color(accent_color))
+						.on_click(cx.listener(move |this, _, window, cx| {
+							this.insert_search_token(&token, window, cx);
+						}))
+						.child(label),
+				);
+			}
+			panel = panel.child(quick_row);
+		}
+
+		// Structured vertical operator rows
+		let mut ops_list = v_flex().w_full().py_1();
+		for (idx, (token, label, hint)) in operator_presets.into_iter().enumerate() {
+			let tok = token.to_string();
+			ops_list = ops_list.child(
+				h_flex()
+					.id(("search-op-preset", idx as u64))
+					.cursor_pointer()
+					.w_full()
+					.items_center()
+					.justify_between()
+					.gap_3()
+					.px_3()
+					.py_1()
+					.hover(move |s| s.bg(subtle_bg))
+					.on_click(cx.listener(move |this, _, window, cx| {
+						this.insert_search_token(&tok, window, cx);
+					}))
+					.child(
+						div()
+							.text_xs()
+							.font_semibold()
+							.text_color(accent_color)
+							.child(label),
+					)
+					.child(
+						div()
+							.text_xs()
+							.text_color(dim_color)
+							.child(hint),
+					),
+			);
+		}
+		panel = panel.child(ops_list);
+
+		// Footer with quick sort views + clear
+		let sort_presets: [(RepoSortMode, &str); 3] = [
+			(RepoSortMode::LatestCommitted, "Latest"),
+			(RepoSortMode::ModifiedFirst, "Modified"),
+			(RepoSortMode::NameAsc, "A–Z"),
+		];
+		let footer = h_flex()
+			.w_full()
+			.items_center()
+			.justify_between()
+			.gap_2()
+			.px_3()
+			.py_2()
+			.border_t_1()
+			.border_color(border_color)
+			.bg(subtle_bg)
+			.child(
+				h_flex()
+					.items_center()
+					.gap_1()
+					.child(div().text_xs().text_color(dim_color).mr_1().child("Sort:"))
+					.children(sort_presets.into_iter().enumerate().map(|(idx, (mode, label))| {
+						let active = sort_mode == mode;
+						div()
+							.id(("search-sort-preset", idx as u64))
+							.cursor_pointer()
+							.px_2()
+							.py_0p5()
+							.rounded(px(3.))
+							.border_1()
+							.border_color(if active { accent_color } else { border_color })
+							.bg(if active { surface_bg } else { transparent_black() })
+							.text_xs()
+							.font_medium()
+							.text_color(if active { accent_color } else { cx.theme().foreground })
+							.on_click(cx.listener(move |this, _, _, cx| {
+								this.repo_sort = mode;
+								cx.notify();
+							}))
+							.child(label)
+					})),
+			)
+			.child(
+				Button::new("search-preset-clear")
+					.label("Clear")
+					.on_click(cx.listener(|this, _, window, cx| {
+						this.repository_filter.update(cx, |input, cx| {
+							input.set_value("", window, cx);
+						});
+						this.source_filter = SourceFilter::All;
+						this.provider_filter = ProviderFilter::All;
+						this.repo_sort = RepoSortMode::NameAsc;
+						cx.notify();
+					})),
+			);
+
+		let animated_panel = panel.child(footer).with_animation(
+			("search-presets-slide", anim_gen),
+			Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()),
+			|el, delta| {
+				el.max_h(px(delta * 380.0))
+					.overflow_hidden()
+					.opacity(delta)
+			},
+		);
+
+		search_anchor = search_anchor.child(
+			div()
+				.absolute()
+				.top(px(36.))
+				.left(px(0.))
+				.child(deferred(animated_panel).with_priority(40)),
+		);
+	}
+
 	let toolbar = h_flex()
 		.w_full()
 		.flex_wrap()
@@ -409,22 +651,7 @@ pub fn render_repository_cards_view(
 				.min_w(px(260.))
 				.items_center()
 				.gap_2()
-				.child(
-					div()
-						.w(px(320.))
-						.child(Input::new(&view.repository_filter)),
-				)
-				.child(
-					Button::new("repo-search-presets-toggle")
-						.label(if presets_open { "Presets ▴" } else { "Presets ▾" })
-						.on_click(cx.listener(|this, _, _, cx| {
-							this.search_presets_open = !this.search_presets_open;
-							if this.search_presets_open {
-								this.search_presets_anim_gen = this.search_presets_anim_gen.wrapping_add(1);
-							}
-							cx.notify();
-						})),
-				)
+				.child(search_anchor)
 				.child(
 					Button::new("repo-filter-source")
 						.label(source_filter.label())
@@ -473,142 +700,6 @@ pub fn render_repository_cards_view(
 		);
 
 	let mut root = v_flex().w_full().gap_2p5().child(toolbar);
-
-	// Sliding animated Search Presets & DX Operators drawer
-	if presets_open {
-		let operator_presets: [(&str, &str, &str); 7] = [
-			("owner:", "owner:<name>", "Filter by repository owner"),
-			("commit:", "commit:<sha|msg>", "Match 8-char SHA or message"),
-			("pattern:", "pattern:<regex>", "Glob / regex match"),
-			("branch:", "branch:<name>", "Match active or default branch"),
-			("provider:", "provider:<host>", "github, gitlab, bitbucket, local"),
-			("is:dirty", "is:dirty", "Uncommitted local edits"),
-			("is:clean", "is:clean", "Clean working tree"),
-		];
-
-		let mut ops_row = h_flex().w_full().flex_wrap().items_center().gap_1p5().child(
-			div()
-				.text_xs()
-				.font_semibold()
-				.text_color(dim_color)
-				.mr_1()
-				.child("Operators"),
-		);
-		for (idx, (token, label, _hint)) in operator_presets.into_iter().enumerate() {
-			let tok = token.to_string();
-			ops_row = ops_row.child(
-				div()
-					.id(("search-op-preset", idx as u64))
-					.cursor_pointer()
-					.px_2()
-					.py_0p5()
-					.rounded(px(4.))
-					.border_1()
-					.border_color(border_color)
-					.bg(subtle_bg)
-					.text_xs()
-					.text_color(cx.theme().foreground)
-					.hover(move |s| s.border_color(accent_color))
-					.on_click(cx.listener(move |this, _, window, cx| {
-						this.insert_search_token(&tok, window, cx);
-					}))
-					.child(label),
-			);
-		}
-
-		let sort_presets: [(RepoSortMode, &str); 3] = [
-			(RepoSortMode::LatestCommitted, "Latest Committed"),
-			(RepoSortMode::ModifiedFirst, "Modified First"),
-			(RepoSortMode::NameAsc, "A–Z"),
-		];
-		let sort_row = h_flex()
-			.w_full()
-			.flex_wrap()
-			.items_center()
-			.justify_between()
-			.gap_2()
-			.child(
-				h_flex()
-					.flex_wrap()
-					.items_center()
-					.gap_1p5()
-					.child(
-						div()
-							.text_xs()
-							.font_semibold()
-							.text_color(dim_color)
-							.mr_1()
-							.child("Sort & Quick Views"),
-					)
-					.children(sort_presets.into_iter().enumerate().map(|(idx, (mode, label))| {
-						let active = sort_mode == mode;
-						div()
-							.id(("search-sort-preset", idx as u64))
-							.cursor_pointer()
-							.px_2()
-							.py_0p5()
-							.rounded(px(4.))
-							.border_1()
-							.border_color(if active { accent_color } else { border_color })
-							.bg(if active { surface_bg } else { subtle_bg })
-							.text_xs()
-							.font_medium()
-							.text_color(if active { accent_color } else { cx.theme().foreground })
-							.on_click(cx.listener(move |this, _, _, cx| {
-								this.repo_sort = mode;
-								cx.notify();
-							}))
-							.child(label)
-					})),
-			)
-			.child(
-				h_flex()
-					.items_center()
-					.gap_1p5()
-					.child(
-						Button::new("search-preset-clear")
-							.label("Clear")
-							.on_click(cx.listener(|this, _, window, cx| {
-								this.repository_filter.update(cx, |input, cx| {
-									input.set_value("", window, cx);
-								});
-								this.source_filter = SourceFilter::All;
-								this.provider_filter = ProviderFilter::All;
-								this.repo_sort = RepoSortMode::NameAsc;
-								cx.notify();
-							})),
-					)
-					.child(
-						Button::new("search-preset-close")
-							.label("Hide")
-							.on_click(cx.listener(|this, _, _, cx| {
-								this.search_presets_open = false;
-								cx.notify();
-							})),
-					),
-			);
-
-		let drawer = v_flex()
-			.w_full()
-			.px_3()
-			.py_2p5()
-			.gap_2()
-			.bg(surface_bg)
-			.border_1()
-			.border_color(border_color)
-			.rounded(px(5.))
-			.child(ops_row)
-			.child(sort_row)
-			.with_animation(
-				("search-presets-slide", anim_gen),
-				Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-				|el, delta| {
-					el.opacity(delta).mt(px((1.0 - delta) * -8.0))
-				},
-			);
-
-		root = root.child(drawer);
-	}
 
 	let Some(snapshot) = &store.snapshot else {
 		if store.loading {
@@ -996,6 +1087,24 @@ fn render_single_repo_card(
 		);
 	}
 
+	if repo.dirty_files_count > 0 {
+		let commit_repo_name = repo.name.clone();
+		let commit_repo_path = repo.path.clone();
+		let commit_branch = local_branch.clone();
+		quick_actions = quick_actions.child(
+			Button::new(("qa-commit", repo_key))
+				.label("Commit")
+				.on_click(cx.listener(move |this, _, _, cx| {
+					this.open_commit_mini(
+						commit_repo_name.clone(),
+						commit_repo_path.clone(),
+						commit_branch.clone(),
+						cx,
+					);
+				})),
+		);
+	}
+
 	quick_actions = quick_actions.child(
 		Button::new(("qa-mini", repo_key))
 			.label("Mini")
@@ -1018,6 +1127,24 @@ fn render_single_repo_card(
 		.child(div().flex_shrink_0().child(render_provider_icon(provider, dark)));
 
 	let card_open_id = repo.id.clone();
+	let kb_focused_card = view.keyboard_nav_active
+		&& view.keyboard_focus_index >= 4
+		&& view
+			.workspace
+			.read(cx)
+			.snapshot
+			.as_ref()
+			.and_then(|s| s.repositories.repositories.get(view.keyboard_focus_index - 4))
+			.map(|r| r.id == repo.id)
+			.unwrap_or(false);
+	let kb_focus_ring: Hsla = if dark { rgb(0x60a5fa).into() } else { rgb(0x0284c7).into() };
+	let card_border_col = if kb_focused_card {
+		kb_focus_ring
+	} else if repo.dirty_files_count > 0 {
+		dirty_color
+	} else {
+		border_color
+	};
 	div()
 		.id(("repo-card-item", repo_key))
 		.group(group_name)
@@ -1026,9 +1153,10 @@ fn render_single_repo_card(
 		.gap(px(6.))
 		.px(px(13.))
 		.py(px(11.))
-		.bg(surface_bg)
-		.border_1()
-		.border_color(if repo.dirty_files_count > 0 { dirty_color } else { border_color })
+		.bg(if kb_focused_card { surface_hover } else { surface_bg })
+		.when(kb_focused_card, |el| el.border_2())
+		.when(!kb_focused_card, |el| el.border_1())
+		.border_color(card_border_col)
 		.rounded(px(5.))
 		.cursor_pointer()
 		.hover(move |style| style.bg(surface_hover).border_color(border_hover))

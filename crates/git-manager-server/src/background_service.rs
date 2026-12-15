@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::archive;
 use crate::archive_watcher;
+use crate::workspace_watcher::ActivityGatedWorkspaceWatcher;
 use crate::load_background_preferences;
 use crate::watcher_service::{
 	apply_repository_update, check_all_repos_for_updates, send_os_desktop_notification,
@@ -86,6 +87,7 @@ where
 
 	on_ready();
 
+	let mut workspace_watcher = ActivityGatedWorkspaceWatcher::new();
 	let mut was_suspended = false;
 	let mut notified_commits: HashSet<String> = HashSet::new();
 	// Keep the first remote update discovery out of application/service startup.
@@ -96,6 +98,7 @@ where
 	loop {
 		if service_control.shutdown_requested() || external_stop.load(Ordering::Acquire) {
 			if service_control.active_request_count() == 0 {
+				workspace_watcher.stop();
 				archive_watcher::stop_archive_watchers();
 				eprintln!("GitManager core server: graceful shutdown completed.");
 				drop(service_control);
@@ -109,6 +112,7 @@ where
 
 		if service_control.is_suspended() {
 			if !was_suspended {
+				workspace_watcher.stop();
 				archive_watcher::stop_archive_watchers();
 				eprintln!("GitManager background server: suspended by crash_helper; waiting for resume or timeout.");
 				was_suspended = true;
@@ -133,6 +137,7 @@ where
 				// must not crawl default home-directory roots before the user
 				// confirms their scan locations.
 				if !preferences.first_run_complete {
+					workspace_watcher.stop();
 					archive_watcher::stop_archive_watchers();
 					thread::sleep(Duration::from_secs(1));
 					continue;
@@ -164,8 +169,14 @@ where
 					.map(|index| index.scan_settings_hash != scan_settings_hash)
 					.unwrap_or(true);
 				let mut indexed_repositories = persisted_index.map(|index| index.repositories);
+				let current_repo_paths: Vec<String> = indexed_repositories
+					.as_ref()
+					.map(|repos| repos.iter().map(|r| r.path.clone()).collect())
+					.unwrap_or_default();
+				workspace_watcher.sync_activity(&preferences.scan_roots, &current_repo_paths);
+				let watcher_reindex = workspace_watcher.take_pending_reindex();
 				let scan_requested = service_control.take_scan_request();
-				if scan_requested || index_missing || scan_settings_changed {
+				if scan_requested || index_missing || scan_settings_changed || watcher_reindex {
 					eprintln!("GitManager core server: refreshing the repository index.");
 					service_control.set_indexing(true);
 					let report = scan_repositories_with_report(ScanOptions {
@@ -295,6 +306,7 @@ where
 		let refresh_deadline = Instant::now() + PREFERENCE_REFRESH;
 		while Instant::now() < refresh_deadline
 			&& !service_control.scan_request_pending()
+			&& !workspace_watcher.has_pending_reindex()
 			&& !service_control.remote_check_pending()
 			&& !service_control.shutdown_requested()
 			&& !external_stop.load(Ordering::Acquire)
