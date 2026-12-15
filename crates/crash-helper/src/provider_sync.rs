@@ -10,6 +10,7 @@ use gitmanager_core::account_types::{ConnectedAccountSummary, GitHubIdentity, Pr
 use gitmanager_core::models::{BranchInfo, CommitNode, GitRepositoryInfo, RemoteEndpoint};
 
 fn hidden_command(program: impl AsRef<OsStr>) -> Command {
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
     let mut command = Command::new(program);
     #[cfg(target_os = "windows")]
     {

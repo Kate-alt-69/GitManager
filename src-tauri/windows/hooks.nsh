@@ -17,6 +17,8 @@
 
   ; Prevent an optional logon task from relaunching the service mid-upgrade.
   ; Keep the task itself on install/update; it is user-configured state.
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /End /TN "GitManager Core Server"'
+  Pop $R9
   nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /End /TN "GitManager Core Service"'
   Pop $R9
   Sleep 500
@@ -63,6 +65,19 @@ ${PREFIX}legacy_process_cleanup:
   Pop $R9
   Sleep 250
 
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.server.exe"'
+  Pop $R9
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.server-x86_64-pc-windows-msvc.exe"'
+  Pop $R9
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.server-i686-pc-windows-msvc.exe"'
+  Pop $R9
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.server-aarch64-pc-windows-msvc.exe"'
+  Pop $R9
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager-server.exe"'
+  Pop $R9
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "git-manager-server.exe"'
+  Pop $R9
+  ; Stop the previous dotted executable during in-place upgrades.
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.service.exe"'
   Pop $R9
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.service-x86_64-pc-windows-msvc.exe"'
@@ -70,10 +85,6 @@ ${PREFIX}legacy_process_cleanup:
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.service-i686-pc-windows-msvc.exe"'
   Pop $R9
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager.service-aarch64-pc-windows-msvc.exe"'
-  Pop $R9
-  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "gitmanager-service.exe"'
-  Pop $R9
-  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /FI "USERNAME eq $%USERDOMAIN%\$%USERNAME%" /IM "git-manager-service.exe"'
   Pop $R9
   Sleep 500
 ${PREFIX}stop_cleanup_done:
@@ -97,6 +108,8 @@ ${PREFIX}stop_cleanup_done:
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro StopGitManagerPerUserProcesses "uninstall_"
   ${If} $UpdateMode <> 1
+    nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "GitManager Core Server" /F'
+    Pop $R9
     nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "GitManager Core Service" /F'
     Pop $R9
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GitManagerCoreService"
@@ -127,10 +140,10 @@ setup_helper_payload_ready:
   Abort
 crash_helper_payload_ready:
 
-  IfFileExists "$INSTDIR\gitmanager.service.exe" core_service_payload_ready 0
-  IfFileExists "$INSTDIR\gitmanager.service-x86_64-pc-windows-msvc.exe" core_service_payload_ready 0
-  IfFileExists "$INSTDIR\gitmanager.service-i686-pc-windows-msvc.exe" core_service_payload_ready 0
-  IfFileExists "$INSTDIR\gitmanager.service-aarch64-pc-windows-msvc.exe" core_service_payload_ready 0
+  IfFileExists "$INSTDIR\gitmanager.server.exe" core_service_payload_ready 0
+  IfFileExists "$INSTDIR\gitmanager.server-x86_64-pc-windows-msvc.exe" core_service_payload_ready 0
+  IfFileExists "$INSTDIR\gitmanager.server-i686-pc-windows-msvc.exe" core_service_payload_ready 0
+  IfFileExists "$INSTDIR\gitmanager.server-aarch64-pc-windows-msvc.exe" core_service_payload_ready 0
   MessageBox MB_ICONSTOP "GitManager's required core-service sidecar is missing from the installation. The repository engine cannot start; rebuild the installer with all sidecars."
   Abort
 core_service_payload_ready:

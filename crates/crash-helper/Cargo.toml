@@ -16,6 +16,7 @@ path = "src/main.rs"
 [features]
 default = ["async-ipc"]
 core-service = ["dep:gitmanager-core", "async-ipc"]
+task-manager = ["core-service"]
 account-storage = ["core-service"]
 repository-data = ["core-service", "gitmanager-core/git-engine"]
 notification-storage = ["core-service"]

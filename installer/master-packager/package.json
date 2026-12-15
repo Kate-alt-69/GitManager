@@ -33,7 +33,7 @@
       "internetClient",
       "privateNetworkClientServer"
     ],
-    "packageDescription": "GitManager \u2014 a native Git workspace manager by Kastrick.",
+    "packageDescription": "GitManager — a native Git workspace manager by Kastrick.",
     "digitalSignature": {
       "signWith": "GenerateTestCertificate",
       "timestampServer": "http://timestamp.acs.microsoft.com"
@@ -54,16 +54,20 @@
     "detectRunningProcesses": [
       "gitmanager.exe",
       "crash_helper.exe",
+      "gitmanager.server.exe",
       "gitmanager.service.exe",
-      "git-manager.exe",
-      "git-manager-service.exe",
-      "gitmanager-service.exe",
-      "crash_helper-x86_64-pc-windows-msvc.exe",
-      "crash_helper-i686-pc-windows-msvc.exe",
-      "crash_helper-aarch64-pc-windows-msvc.exe",
       "gitmanager.service-x86_64-pc-windows-msvc.exe",
       "gitmanager.service-i686-pc-windows-msvc.exe",
       "gitmanager.service-aarch64-pc-windows-msvc.exe",
+      "git-manager.exe",
+      "git-manager-server.exe",
+      "gitmanager-server.exe",
+      "crash_helper-x86_64-pc-windows-msvc.exe",
+      "crash_helper-i686-pc-windows-msvc.exe",
+      "crash_helper-aarch64-pc-windows-msvc.exe",
+      "gitmanager.server-x86_64-pc-windows-msvc.exe",
+      "gitmanager.server-i686-pc-windows-msvc.exe",
+      "gitmanager.server-aarch64-pc-windows-msvc.exe",
       "gitm.exe"
     ],
     "packageDependencies": [
@@ -98,13 +102,7 @@
           "condition": "Installed",
           "sequence": "StartOfExecution",
           "continueOnError": true
-        }
-      ]
-    }
-  },
-  "installer": {
-    "customActions": {
-      "exe": [
+        },
         {
           "name": "ResetGitManagerFirstRunOnUninstall",
           "filePath": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",

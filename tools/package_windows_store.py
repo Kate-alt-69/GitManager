@@ -58,6 +58,7 @@ def main() -> int:
         "gitm.exe",
         "gitmanager-setup.exe",
         "crash_helper.exe",
+        "gitmanager.server.exe",
         "gitmanager.service.exe",
         "GitManager-Setup.exe",
     )
@@ -107,6 +108,7 @@ def main() -> int:
             resources / "gitm.exe",
             resources / "gitmanager-setup.exe",
             resources / "crash_helper.exe",
+            resources / "gitmanager.server.exe",
             resources / "gitmanager.service.exe",
             resources / "python" / "python.exe",
             tools_dir / cleaner.name,

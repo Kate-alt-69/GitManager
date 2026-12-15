@@ -8,8 +8,10 @@ members = [
     "crates/gitm-cli",
     "crates/gitmanager-setup",
     "crates/crash-helper",
-    "crates/git-manager-service",
+    "crates/git-manager-server",
     "crates/gitmanager-core",
+    "crates/gitmanager-core-bin",
+    "crates/gitmanager-ui",
 ]
 # Plain workspace builds target GitManager; sidecars are built explicitly by build.py.
 default-members = ["src-tauri"]

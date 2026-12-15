@@ -117,11 +117,11 @@ The MSI and MSIX versions are derived from `src-tauri/tauri.conf.json` and padde
 
 Both Windows installers launch the packaged `gitmanager-setup.exe` companion after installation: NSIS runs its root-level sidecar, while the MPDEV MSI prompts the user to run `resources\gitmanager-setup.exe`. The companion launches the installed GUI with both `--setup` and `GITMANAGER_SETUP_MODE=1`, so the first-run wizard opens directly instead of re-triggering the launcher. The Tauri sidecar name must match the configured `binaries/gitmanager-setup` path exactly.
 
-The normal application bootstrap starts `crash_helper` before the UI. The helper starts and supervises `gitmanager.service` outside the UI's process-containment job, so the first-run wizard is reached with the required data service already starting. The wizard offers a **checked-by-default** option to register a per-user sign-in task (Windows Task Scheduler, systemd user service, or macOS LaunchAgent); the user can uncheck it. The Settings page can also register the task later. When setup registers the Windows task while the service is already running, it does not launch a second copy.
+The normal application bootstrap starts `crash_helper` before the UI. The helper starts and supervises `gitmanager.server` outside the UI's process-containment job, so the first-run wizard is reached with the required data server already starting. The wizard offers a **checked-by-default** option to register a per-user sign-in task (Windows Task Scheduler, systemd user service, or macOS LaunchAgent); the user can uncheck it. The Settings page can also register the task later. When setup registers the Windows task while the server is already running, it does not launch a second copy.
 
 ## Windows background worker
 
-Both the desktop MSI/MSIX payload and the separate Store MSIX payload include `resources\\gitmanager.service.exe`. GitManager starts this executable on demand during desktop startup and waits for its authenticated readiness handshake. The Settings page can also register it as an **opt-in per-user sign-in process** through Windows Task Scheduler, allowing repository indexing and remote checks to begin before the desktop UI opens.
+Both the desktop MSI/MSIX payload and the separate Store MSIX payload include `resources\\gitmanager.server.exe`. GitManager starts this executable on demand during desktop startup and waits for its authenticated readiness handshake. The Settings page can also register it as an **opt-in per-user sign-in process** through Windows Task Scheduler, allowing repository indexing and remote checks to begin before the desktop UI opens.
 
 This is deliberately not declared in MPDEV's `services[]` section. MPDEV's service feature creates a Windows Service Control Manager service. GitManager's worker is not currently an SCM service binary, and running it as `LocalSystem` or `LocalService` would move it out of the interactive user's profile and repository permissions. MSIX also does not support per-user Windows services; packaged services require restricted capabilities that Microsoft says are rarely approved for Store submissions. Do not add `packagedServices` or `localSystemServices` just to register this worker.
 
@@ -154,7 +154,7 @@ The MSI is authored as a per-user package with `ALLUSERS=2` and `MSIINSTALLPERUS
 
 This keeps the MSI install per-user without hard-coding the build machine's user profile into the package.
 
-The package includes the main executable, `gitm`, first-run setup helper, crash supervisor, background service, Developer Cleaner and the private architecture-matched CPython embeddable runtime.
+The package includes the main executable, `gitm`, first-run setup helper, crash supervisor, background server, Developer Cleaner and the private architecture-matched CPython embeddable runtime.
 
 User settings and data remain separate:
 
@@ -207,7 +207,7 @@ NSIS remains the fallback when an MSI/MSIX package cannot be installed or tested
 Before considering an installer production-ready, test on a clean Windows 10/11 machine:
 
 1. Install and launch the NSIS fallback, MSI and MSIX separately.
-2. Confirm the crash supervisor, background service, CLI and Developer Cleaner work.
+2. Confirm the crash supervisor, background server, CLI and Developer Cleaner work.
 3. Confirm the MSI installs into the per-user Local AppData directory.
 4. Test upgrade over an older version, repair, uninstall and reinstall.
 5. Confirm clean uninstall preserves the sibling settings/data directories.

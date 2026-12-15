@@ -4,7 +4,7 @@
 
 ![GitManager logo](frontend/static/image/git-managar-orange_default-black.png)
 
-**GitManager** is a **free, open-source** cross-platform Rust desktop application for local Git repositories, remote provider accounts, commit history and background repository updates. It is released under the **Apache License 2.0**. No subscription, paid tier or account is required to use the app. It uses top-and-bottom tab navigation with no permanent sidebar. The Repositories page is the local-machine homepage; GitHub/GitLab account repositories live separately under Accounts. The current Tauri 2 shell is the portable host while the Windows-specific wl_ui hosting contract is prepared for its upcoming WinUI 3 / Win32 backends.
+**GitManager** is a **free, open-source** cross-platform Rust desktop application for local Git repositories, remote provider accounts, commit history and background repository updates. It is released under the **Apache License 2.0**. No subscription, paid tier or account is required to use the app. It uses top-and-bottom tab navigation with no permanent sidebar. The Repositories page is the local-machine homepage; GitHub/GitLab account repositories live separately under Accounts. The current desktop UI is the native GPUI + GPUI Kit application. Tauri remains available as an opt-in legacy WebView host while the native GPUI installer and OS-integration work is completed.
 
 ---
 
@@ -14,7 +14,7 @@
 
 - **Rust Toolchain Detection & Version Adaptation**:
   - Checks if `rustc` and `cargo` are installed in `PATH` or `~/.cargo/bin`.
-  - Compares the installed version against the workspace baseline (`1.88.0`, required by the filesystem watcher). If a **different version is already installed** on your machine (newer, custom/nightly, or older), `build.py` **automatically uses the version you already have installed** (or picks the best already-installed `rustup` toolchain if multiple exist locally) instead of failing or forcing a toolchain re-download.
+  - Requires Rust `1.100.0` or newer for the GPUI Kit 0.13 dependency graph. `build.py` reuses a compatible installed toolchain, selects a compatible rustup toolchain when available, and stops with the exact install command when every installed compiler is too old.
 - **Pure-Rust `tauri-cli` (`cargo tauri`) Detection**:
   - Uses the Rust `cargo-tauri` crate binary if already installed, or installs it when needed for a build.
 - **OS Native Library Check**:
@@ -34,41 +34,48 @@ Run the interactive target selector and press Enter to build every architecture 
 # Interactive local architecture selection; Enter = all locally supported architectures
 py build.py
 
-# Check installed Rust/Tauri/OS dependencies only
+# Check installed Rust and OS dependencies
 py build.py deps
 
-# Run in development mode
+# Run the native GPUI application in development mode
 py build.py dev
 
-# Build an exact local target
-py build.py --build='windows(10,x64)' --type=installer
-py build.py --build='windows(11,x86)' --type=app
-py build.py --build='linux(x64)' --type=app
-py build.py --build='linux(armv7)' --type=installer
+# Build a native GPUI app payload (default UI and output type)
+py build.py --build='windows(10,x64)'
+py build.py --build='linux(x64)'
 
-# Build store packages locally on their native OS
-py build.py --store=flatpak  # Linux
-py build.py --store=msix     # Windows
+# Legacy Tauri installer path (explicit opt-in)
+py build.py --ui=tauri --build='windows(10,x64)' --type=installer
+
+# Store packages remain on the legacy Tauri payload for now
+py build.py --ui=tauri --store=flatpak  # Linux
+py build.py --ui=tauri --store=msix     # Windows
 ```
 
 The `all` selection means all architectures supported by the current host OS. A Windows machine will not attempt to compile a macOS app or Linux package. The build script does not dispatch builds to GitHub Actions. See [docs/build-matrix.md](docs/build-matrix.md) for supported architectures and local toolchain requirements.
 
-Windows installer builds automatically use MPDEV for both MSI and MSIX; Tauri's NSIS setup remains the fallback. See [docs/windows-packaging.md](docs/windows-packaging.md). Flatpak and Microsoft Store packaging are separate local streams; Linux Homebrew remains deferred. See [docs/store-packaging.md](docs/store-packaging.md).
+The GPUI app payload is the default build output. Installer and Store packaging still use the explicit legacy Tauri backend until the GPUI packaging path is implemented; do not use those legacy installers as evidence of the GPUI app. See [docs/build-matrix.md](docs/build-matrix.md).
 
 ---
 
-## 2. GitManager Core Service & Notifications
+### Direct GPUI Mini launch
 
-Implemented in `crates/git-manager-service/src/background_service.rs`, `crates/git-manager-service/src/archive_watcher.rs`, `crates/gitmanager-core/src/scanner.rs`, `crates/gitmanager-core/src/git_info.rs`, `crates/gitmanager-core/src/notification_center.rs` and `crates/gitmanager-core/src/storage.rs`. The required `gitmanager.service` process owns repository discovery, the persisted local repository index, scheduled remote checks, archive watchers and notification history. The desktop UI starts it on demand and waits for an authenticated readiness handshake before enabling the workspace. The scan engine is compiled only into the service through the `scan-engine` Cargo feature; the Tauri executable reads the shared persisted-index API and does not link the directory-walking module.
+The first launch opens a two-step setup wizard for the repository root and indexing preferences. It prepares GitManager's per-user storage and can register the background server for sign-in on Windows (Task Scheduler), Linux (systemd user service), or macOS (LaunchAgent). See [First-run setup](docs/first-run-setup.md).
 
-- **Service lifecycle**:
-  - **Windows 10 & 11**: Runs as the signed-in user. Optional sign-in startup registers a current-user Task Scheduler task named `GitManager Core Service`; this is deliberately **not** a Windows Service Control Manager service and does not appear in Services.msc. The process is `gitmanager.service.exe`.
+The packaged `gitmanager.exe` can launch a configured Mini window directly. See [Mini launch arguments](docs/mini-launch.md) for Properties targets, sizing, and window options.
+
+## 2. GitManager Core Server & Notifications
+
+Implemented in `crates/git-manager-server/src/background_service.rs`, `crates/git-manager-server/src/archive_watcher.rs`, `crates/gitmanager-core/src/scanner.rs`, `crates/gitmanager-core/src/git_info.rs`, `crates/gitmanager-core/src/notification_center.rs` and `crates/gitmanager-core/src/storage.rs`. The required `gitmanager.server` process owns repository discovery, the persisted local repository index, scheduled remote checks, archive watchers and notification history. The GPUI desktop UI starts it on demand and waits for an authenticated readiness handshake before enabling the workspace. The scan engine is compiled only into the server through the `scan-engine` Cargo feature; the desktop UI reads the shared persisted-index API and does not link the directory-walking module.
+
+- **Server lifecycle**:
+  - **Windows 10 & 11**: Runs as the signed-in user. Optional sign-in startup registers a current-user Task Scheduler task named `GitManager Core Server`; this is deliberately **not** a Windows Service Control Manager service and does not appear in Services.msc. The process is `gitmanager.server.exe`.
   - **Linux**: Runs as the signed-in user. Optional sign-in startup registers `~/.config/systemd/user/gitmanager-core.service`.
   - **macOS**: Runs as the signed-in user. Optional sign-in startup registers `~/Library/LaunchAgents/com.gitmanager.core.plist`.
-  - The service is independent from the Tauri UI and crash-helper process tree. Closing the desktop does not automatically stop it.
+  - The server is independent from the Tauri UI and crash-helper process tree. Closing the desktop does not automatically stop it.
 
 - **Repository indexing & storage**:
-  - The service is the only process that walks configured scan roots and publishes the repository inventory.
+  - The server is the only process that walks configured scan roots and publishes the repository inventory.
   - The UI hydrates the last saved index before requesting refreshes, keeping repository cards available while indexing runs.
   - Persistent data lives under the per-user `kastrick's_software/data/GitManager` root:
     ```text
@@ -84,7 +91,7 @@ Implemented in `crates/git-manager-service/src/background_service.rs`, `crates/g
     .cache/
     notifications/
     ```
-  - The desktop UI and service share this disk layout. Repository scans write the index to `repo/metadata/index.json`; Git working trees themselves remain at their original user-selected locations.
+  - The desktop UI and server share this disk layout. Repository scans write the index to `repo/metadata/index.json`; Git working trees themselves remain at their original user-selected locations.
 
 - **Task Center & Notifications**:
   - Task Center and Notifications open as compact, mutually exclusive popovers at the top-right of the app.
@@ -155,7 +162,7 @@ Add --include-virtualenvs to include validated Python environments. --include-wi
 
 A repository can add a .gitmanager-cleanignore file at its root with one relative path or glob pattern per line to exclude cleanup candidates for that repository. Existing .gitignore rules are reported in the preview, and remote cleanup appends a clearly marked GitManager-managed block to .gitignore only when it actually removes tracked generated outputs. Existing user-authored ignore rules are preserved.
 
-The Windows setup installer includes a pinned, checksum-verified CPython 3.14.10 embeddable runtime as an app-local resource. The NSIS post-install hook runs after the installer has extracted the application files and verifies that the private interpreter starts successfully. GitManager launches that bundled runtime without opening a console window; it does not install Python machine-wide or modify PATH. Development builds can prepare the same runtime with `python build.py prepare-runtime`. Linux and macOS use an installed Python 3.10+ interpreter for cleaner operations. Python remains isolated to the Developer Cleaner; the desktop app itself is Rust/Tauri.
+The Windows setup installer includes a pinned, checksum-verified CPython 3.14.10 embeddable runtime as an app-local resource. The NSIS post-install hook runs after the installer has extracted the application files and verifies that the private interpreter starts successfully. GitManager launches that bundled runtime without opening a console window; it does not install Python machine-wide or modify PATH. Development builds can prepare the same runtime with `python build.py prepare-runtime`. Linux and macOS use an installed Python 3.10+ interpreter for cleaner operations. Python remains isolated to the Developer Cleaner; the desktop app itself is Rust/GPUI.
 
 
 ---
@@ -177,7 +184,7 @@ Per-repository Auto Update and unattended Keep Remote Clean / Commit Clean autom
 
 ### Per-repository Auto Update
 
-Local repositories expose an **Auto Update** preference in their inspector. When enabled, the in-app watcher and standalone OS service may fast-forward that repository automatically only when the working tree is clean and the local branch has no commits missing from the remote. GitManager uses fast-forward-only update semantics; dirty or divergent repositories remain manual notifications. The background watcher uses the scan roots saved during first-run setup.
+Local repositories expose an **Auto Update** preference in their inspector. When enabled, the in-app watcher and standalone OS server may fast-forward that repository automatically only when the working tree is clean and the local branch has no commits missing from the remote. GitManager uses fast-forward-only update semantics; dirty or divergent repositories remain manual notifications. The background watcher uses the scan roots saved during first-run setup.
 
 Keep Remote Clean and Commit Clean remain separate follow-up features; they are not presented as active automation controls in this build.
 
@@ -193,7 +200,7 @@ The hook requires Python 3.10 or newer. GitManager installs only into the reposi
 
 ## 6. Windows production installer and signing
 
-On Windows, `py build.py --build='windows(10,x64)' --type=installer` prepares the architecture-matched private CPython runtime, builds GitManager and its sidecars, then uses **Master Packager Dev (MPDEV) as the required MSI/MSIX packager**. Tauri creates the NSIS setup executable as the fallback:
+On Windows, the default `py build.py --build='windows(10,x64)'` builds the GPUI app and its sidecars into `build/dist/windows-x64/app`. The legacy Tauri installer route is explicit: `py build.py --ui=tauri --build='windows(10,x64)' --type=installer`. That legacy route prepares the architecture-matched private CPython runtime and uses the Tauri/MPDEV packaging pipeline:
 
     build/.rcache/x86_64-pc-windows-msvc/release/bundle/nsis/GitManager-Setup.exe
     build/.rcache/windows-installers/*.msi
@@ -201,11 +208,7 @@ On Windows, `py build.py --build='windows(10,x64)' --type=installer` prepares th
 
 MPDEV runs automatically for every Windows installer target. The Windows build does not create a WiX MSI. The separate `py build.py --store=msix` command builds a Microsoft Store identity MSIX locally using the Partner Center identity configured in the environment.
 
-The build also creates a separate first-run helper alongside the native binaries:
-
-    build/.rcache/x86_64-pc-windows-msvc/release/GitManager-Setup.exe
-
-That helper is bundled into the installed app as a Tauri sidecar. It is a tiny, dependency-free Rust launcher; it does not replace or duplicate Tauri. On first launch, the main Tauri app hands its executable path to the helper. The helper relaunches that same Tauri app with `--setup`, so the actual workspace wizard is still rendered by GitManager's Tauri UI/runtime. The helper is built for every supported OS: `GitManager-Setup.exe` on Windows and `GitManager-Setup` on Linux/macOS. The same first-run flow asks for the main repository folder, supports additional scan roots, and then continues into GitManager. If the sidecar is unavailable in a development build, the in-process wizard remains as a fallback.
+The legacy Tauri installer route also builds a `GitManager-Setup` bootstrap helper. That helper belongs only to the Tauri packaging path; it is not included in the native GPUI app payload. The GPUI application uses `gitmanager.exe` as its entry point and owns first-run setup directly.
 
 The Windows installer copies the private CPython runtime after application files have been extracted. It lives under the current user's GitManager data directory and is used only by the bundled Developer Cleaner. It does not install Python machine-wide or modify PATH.
 
@@ -238,7 +241,7 @@ On Linux and macOS, the same folder layout is rooted in the platform's user-loca
 
 The setup finish screen offers **Continue using GitManager** (launch the app) and a separate desktop-shortcut option. Uninstalling the application does not target the config/data siblings.
 
-Release builds use size-focused Cargo settings (size optimization, thin LTO, eight codegen units and symbol stripping) to balance binary size and parallel build time. The build script reports separate target-specific dependency graphs for `git-manager`, `gitm-cli` and `gitmanager-setup`, plus the deduplicated union. It counts normal and build dependencies for each requested target, not every workspace member. The under-500 target applies to the desktop app graph, not the whole workspace. Cargo's `541/542`-style progress indicator is a build-progress total, not a count of distinct dependency package names; use the `GitManager app graph` report when comparing against the target. The Tauri signing overlay is created only when a valid Windows signing thumbprint is configured; otherwise local and CI builds remain intentionally unsigned without invoking SignTool.
+Release builds use size-focused Cargo settings (size optimization, thin LTO, eight codegen units and symbol stripping) to balance binary size and parallel build time. The build script reports separate target-specific dependency graphs for the GPUI desktop app and its runtime tools, plus the deduplicated union. The `gitmanager-setup` bootstrap belongs only to the legacy Tauri packaging path and is not part of the GPUI app payload. It counts normal and build dependencies for each requested target, not every workspace member. The under-500 target applies to the desktop app graph, not the whole workspace. Cargo's `541/542`-style progress indicator is a build-progress total, not a count of distinct dependency package names; use the `GitManager app graph` report when comparing against the target. The Tauri signing overlay is created only when a valid Windows signing thumbprint is configured; otherwise local and CI builds remain intentionally unsigned without invoking SignTool.
 
 GitManager's desktop application does **not** embed the standalone RBE runtime. Its archive engine links only the Cloud Node storage/provider APIs needed for local and remote archive operations. A separate NAS/remote-machine bootstrap ZIP provisions the full RBE runtime when installed on that machine.
 
@@ -266,7 +269,7 @@ On the destination machine, extract the ZIP and run `py setup.py` on Windows or 
 - `build-info.json` — release/build provenance
 - `api/` — the included `.route` files copied beside the backend, including `/api/health` and `/api/status`
 
-The script preserves existing configuration, keys, storage and API routes; it does not delete user data or overwrite an existing settings file. It creates a protected Cloud Node private key and separate `node-registration.json` with the public node identity. The generated start script sets the key/config environment variables and starts `backend` with the selected `settings.json`. Before it offers background-service registration, setup can initialize or confirm RBE's administrator account using RBE's hidden terminal prompt; GitManager never reads or stores that password. Unattended installs can use RBE's `RBE_ADMIN_PASSWORD` or `RBE_ADMIN_PASSWORD_FILE` environment input. With `--skip-admin-init`, or without a terminal and without either environment input, it leaves the service stopped until the operator runs `backend --settings settings.json --init-admin`. After validating the installed Cloud Node config and completing admin initialization, setup offers to register the RBE backend as a per-user Windows Task Scheduler task, Linux systemd unit, or macOS LaunchAgent. Use `--no-service` to skip that step and launch it manually. The launcher writes backend output to `logs/backend.log`; Linux headless systems may need user lingering enabled for startup before login.
+The script preserves existing configuration, keys, storage and API routes; it does not delete user data or overwrite an existing settings file. It creates a protected Cloud Node private key and separate `node-registration.json` with the public node identity. The generated start script sets the key/config environment variables and starts `backend` with the selected `settings.json`. Before it offers background-server registration, setup can initialize or confirm RBE's administrator account using RBE's hidden terminal prompt; GitManager never reads or stores that password. Unattended installs can use RBE's `RBE_ADMIN_PASSWORD` or `RBE_ADMIN_PASSWORD_FILE` environment input. With `--skip-admin-init`, or without a terminal and without either environment input, it leaves the service stopped until the operator runs `backend --settings settings.json --init-admin`. After validating the installed Cloud Node config and completing admin initialization, setup offers to register the RBE backend as a per-user Windows Task Scheduler task, Linux systemd unit, or macOS LaunchAgent. Use `--no-service` to skip that step and launch it manually. The launcher writes backend output to `logs/backend.log`; Linux headless systems may need user lingering enabled for startup before login.
 
 The starter backend API binds to `0.0.0.0:8080` by default. After startup, the native `/health` endpoint and bundled `/api/health` and `/api/status` routes provide basic status information. In **Settings → Cloud → Cloud Node setup**, GitManager can accept a private LAN IP/port, save it in application preferences, and check all three endpoints. This is a reachability/status check, not peer pairing or authentication. The check only accepts private, loopback or link-local IP addresses and does not follow redirects. The installer does not open firewall ports or configure TLS; restrict the service with the host firewall and configure HTTPS before exposing it beyond a trusted LAN.
 
@@ -274,7 +277,7 @@ The starter backend API binds to `0.0.0.0:8080` by default. After startup, the n
 
 GitManager's repository archive engine now writes its own content-addressed blobs under `gitm.archives/` and snapshot manifests/indexes under `gitm.metadata/`. `gitm.recovery/` is reserved for future recovery metadata. Existing format-version-1 `gitmanager/` index and blob paths remain readable while new captures move to format version 2.
 
-Automatic archive watching is shared by the desktop app and the installed GitManager executable running with `--background-service`, through a per-user OS file lease, so only one watcher handles repository events at a time. If the desktop exits, the background worker takes over on its next preference refresh. The native installers already contain the executable used by the OS service; no unbundled BGW binary is required. The worker also retries configured cloud archive synchronization every five minutes, using the vendored Cloud Node provider-sync API in-process for Supabase/S3 uploads; it does not need to spawn a second `cloud_node.exe` for that. A permanent authenticated LAN peer listener/pairing flow is still required before GitManager can sync directly to the NAS by IP.
+Automatic archive watching is shared by the desktop app and the installed GitManager executable running with `--background-server`, through a per-user OS file lease, so only one watcher handles repository events at a time. If the desktop exits, the background worker takes over on its next preference refresh. The native installers already contain the executable used by the OS service; no unbundled BGW binary is required. The worker also retries configured cloud archive synchronization every five minutes, using the vendored Cloud Node provider-sync API in-process for Supabase/S3 uploads; it does not need to spawn a second `cloud_node.exe` for that. A permanent authenticated LAN peer listener/pairing flow is still required before GitManager can sync directly to the NAS by IP.
 
 For CI, the lightweight ZIP is built once by the `cloud-node-deployment` job and uploaded as the `gitmanager-cloud-node-deployment` artifact. The package is not duplicated inside Windows, Linux or macOS GitManager installers. See [the deployment guide](tools/cloud-node-deployment/README.md), [RBE Cloud Node documentation](https://github.com/Kastrick8/RBE/blob/main/doc/cloud-node.md), [RBE API route documentation](https://github.com/Kastrick8/RBE/blob/main/api/README.md), and [the official RBE binary release](https://github.com/Kastrick8/RBE/releases/tag/rbe-bin-v0.1.0).
 
@@ -323,17 +326,17 @@ See [docs/archive-storage.md](docs/archive-storage.md).
 
 ## Next.js Engine frontend
 
-GitManager keeps its native Rust/Tauri backend. Its frontend is compiled as a static Next.js export using the Generation 3 source from [Kastrick8/nextjs-engine](https://github.com/Kastrick8/nextjs-engine/tree/main-3).
+The legacy Tauri frontend is compiled as a static Next.js export using the Generation 3 source from [Kastrick8/nextjs-engine](https://github.com/Kastrick8/nextjs-engine/tree/main-3).
 
 The build does **not** install the published npm package. Before a frontend build, `tools/nextjs_engine_source.py` queries the Engine repository's `main-3` branch and selects the newest reachable commit whose Engine runtime CI, cross-browser CI, CodeQL, and code-quality checks have all completed successfully. That source archive is downloaded into `.cache/nextjs-engine/`, then built with the Engine compiler and Next.js. The resolved SHA and required CI evidence are written to `workspace/out/engine-source.json` for build provenance; no Engine commit is hard-coded in GitManager.
 
-A build requires Node.js 20.9 or newer (Node.js 22 is used in CI), npm, Python, Rust, and the Tauri CLI. Node.js and npm are build-time tools only; they are not bundled into the installed GitManager app. An internet connection and a reachable green Engine CI candidate are required. If the resolver cannot verify a green source commit, the frontend build stops rather than using unverified source.
+The default GPUI app build requires Python and Rust; it does not require Node.js, npm or the Tauri CLI. The legacy Tauri frontend build additionally requires Node.js 20.9 or newer (Node.js 22 is used in CI), npm, an internet connection and a reachable green Engine CI candidate. Node.js and npm are build-time tools only; they are not bundled into GitManager.
 
-Use `python build.py frontend-build` to build the static frontend alone, or `python build.py frontend-dev` to run the Next.js development server. The normal `python build.py build` and `python build.py dev` workflows invoke the same steps automatically through Tauri's hooks.
+Use `python build.py frontend-build` to build the legacy Tauri frontend alone, or `python build.py frontend-dev` to run its Next.js development server. Those commands are explicit; the default `python build.py build` and `python build.py dev` workflows use GPUI and do not invoke the Next.js Engine hook.
 
-GitManager now uses a React App Router interface styled around GitHub's dark workspace language. The application shell, repository dashboard and detail view, Accounts, Settings, archive controls, cloud/NAS controls, first-run setup and Developer Cleaner are React components. Layout primitives such as `EngineBox` and `EngineGrid` render under the Generation 3 `EngineProvider`; the Engine source remains the authority for its runtime and component implementations.
+The legacy Tauri interface uses a React App Router styled around GitHub's dark workspace language. Its application shell, repository dashboard and detail view, Accounts, Settings, archive controls, cloud/NAS controls, first-run setup and Developer Cleaner are React components. Layout primitives such as `EngineBox` and `EngineGrid` render under the Generation 3 `EngineProvider`; the Engine source remains the authority for its runtime and component implementations.
 
 The Engine's own `app/` routes are development and integration fixtures. They remain untouched in `.cache/nextjs-engine/source/app/`. GitManager overlays its tracked `frontend/app/` pages only into the separate `.cache/nextjs-engine/workspace/app/` build copy. The workspace keeps the rest of the Engine repository root—including `src/`, `scripts/`, `tests/`, `examples/`, `docs/`, root configuration and the original package manifest—so Engine tooling and development tests are not lost.
 
-The React UI calls the existing Tauri commands directly; the Rust backend, background service, Git scanner, archive engine, provider integrations and cleaner remain native. The previous `ui/` files are retained as legacy references during the migration but are not the frontend bundled by Tauri.
+The legacy React UI calls the existing Tauri commands directly; the Rust backend, background server, Git scanner, archive engine, provider integrations and cleaner remain native. The GPUI application is the default desktop UI and does not bundle the Next.js frontend.
 
